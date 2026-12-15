@@ -42,6 +42,15 @@ class NetworkMonitor(context: Context) {
         _isConnected.value = checkCurrentConnectivity()
     }
 
+    fun isMeteredOrDataSaver(): Boolean {
+        val metered = runCatching { connectivityManager.isActiveNetworkMetered }.getOrDefault(false)
+        val dataSaver = runCatching {
+            connectivityManager.restrictBackgroundStatus ==
+                ConnectivityManager.RESTRICT_BACKGROUND_STATUS_ENABLED
+        }.getOrDefault(false)
+        return metered || dataSaver
+    }
+
     private fun checkCurrentConnectivity(): Boolean {
         val activeNetwork = connectivityManager.activeNetwork ?: return false
         val caps = connectivityManager.getNetworkCapabilities(activeNetwork) ?: return false

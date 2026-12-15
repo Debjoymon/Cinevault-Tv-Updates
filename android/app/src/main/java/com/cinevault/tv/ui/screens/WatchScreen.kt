@@ -515,8 +515,8 @@ fun WatchScreen(
                     }
                 }
                 else -> {
+                    val resOptions = remember(availableResolutions) { listOf("All") + availableResolutions }
                     if (availableResolutions.isNotEmpty()) {
-                        val resOptions = remember(availableResolutions) { listOf("All") + availableResolutions }
                         item(key = "res_filters", contentType = "filter_row") {
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 items(resOptions, key = { it }, contentType = { "resolution_chip" }) { res ->
@@ -529,8 +529,8 @@ fun WatchScreen(
                             }
                         }
                     }
+                    val langOptions = remember(availableLanguages) { listOf("All") + availableLanguages }
                     if (availableLanguages.isNotEmpty()) {
-                        val langOptions = remember(availableLanguages) { listOf("All") + availableLanguages }
                         item(key = "lang_filters", contentType = "filter_row") {
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 items(langOptions, key = { it }, contentType = { "language_chip" }) { lang ->

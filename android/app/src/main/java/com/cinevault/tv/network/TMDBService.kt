@@ -1,6 +1,7 @@
 package com.cinevault.tv.network
 
 import android.content.Context
+import android.util.LruCache
 import androidx.compose.runtime.Immutable
 import com.cinevault.tv.model.CastMember
 import com.cinevault.tv.model.EpisodeItem
@@ -28,6 +29,7 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.IOException
+import java.util.Locale
 import java.util.concurrent.TimeUnit
 
 @Immutable
@@ -86,14 +88,26 @@ class TMDBService(context: Context) {
     private var cachedHomeFeedKey: String? = null
     private var cachedHomeFeed: HomeFeed? = null
 
+    private val movieDetailCache = LruCache<Int, MovieDetailBundle>(60)
+    private val tvDetailCache = LruCache<Int, TVDetailBundle>(60)
+
     fun currentCachedHomeFeed(): HomeFeed? =
         if (cachedHomeFeedKey == effectiveKey) cachedHomeFeed else null
+
+    fun cachedMovieDetail(id: Int): MovieDetailBundle? = movieDetailCache.get(id)
+
+    fun cachedTVDetail(id: Int): TVDetailBundle? = tvDetailCache.get(id)
+
+    fun cachedHeroDetail(id: Int): MovieDetail? =
+        currentCachedHomeFeed()?.heroes?.firstOrNull { it.id == id }
 
     fun setApiKey(key: String) {
         val trimmed = key.trim()
         prefs.edit().putString(keyPref, trimmed).apply()
         cachedHomeFeed = null
         cachedHomeFeedKey = null
+        movieDetailCache.evictAll()
+        tvDetailCache.evictAll()
         _userApiKey.value = trimmed
     }
 
@@ -428,6 +442,7 @@ class TMDBService(context: Context) {
     }
 
     suspend fun fetchMovieDetail(id: Int): MovieDetailBundle {
+        movieDetailCache.get(id)?.let { return it }
         val payload = tmdbGet<MovieAppendPayload>(
             endpoint = "/movie/$id",
             params = mapOf(
@@ -455,21 +470,22 @@ class TMDBService(context: Context) {
             certification = selectMovieCertification(payload.releaseDates?.results)
         )
         val videoList = payload.videos?.results.orEmpty()
-        val trailer = videoList.firstOrNull { it.site == "YouTube" && it.type == "Trailer" && (it.official == true) }
-            ?: videoList.firstOrNull { it.site == "YouTube" && it.type == "Trailer" }
-            ?: videoList.firstOrNull { it.site == "YouTube" }
+        val trailer = selectBestTrailer(videoList)
 
         val combined = (payload.recommendations?.results.orEmpty()) + (payload.similar?.results.orEmpty())
         val uniqueRecs = combined.distinctBy { it.id }.filter { it.id != id }.take(15)
-        return MovieDetailBundle(
+        val bundle = MovieDetailBundle(
             detail = detail,
             cast = payload.credits?.cast.orEmpty(),
             trailer = trailer,
             recommendations = tagMediaType(uniqueRecs, "movie")
         )
+        movieDetailCache.put(id, bundle)
+        return bundle
     }
 
     suspend fun fetchTVDetail(id: Int): TVDetailBundle {
+        tvDetailCache.get(id)?.let { return it }
         val payload = tmdbGet<TVAppendPayload>(
             endpoint = "/tv/$id",
             params = mapOf(
@@ -496,18 +512,98 @@ class TMDBService(context: Context) {
             certification = selectTVCertification(payload.contentRatings?.results)
         )
         val videoList = payload.videos?.results.orEmpty()
-        val trailer = videoList.firstOrNull { it.site == "YouTube" && it.type == "Trailer" && (it.official == true) }
-            ?: videoList.firstOrNull { it.site == "YouTube" && it.type == "Trailer" }
-            ?: videoList.firstOrNull { it.site == "YouTube" }
+        val trailer = selectBestTrailer(videoList)
 
         val combined = (payload.recommendations?.results.orEmpty()) + (payload.similar?.results.orEmpty())
         val uniqueRecs = combined.distinctBy { it.id }.filter { it.id != id }.take(15)
-        return TVDetailBundle(
+        val bundle = TVDetailBundle(
             detail = detail,
             cast = payload.credits?.cast.orEmpty(),
             trailer = trailer,
             recommendations = tagMediaType(uniqueRecs, "tv")
         )
+        tvDetailCache.put(id, bundle)
+        return bundle
+    }
+
+    suspend fun fetchVideos(tmdbId: Int, mediaType: MediaType): List<VideoItem> {
+        if (mediaType == MediaType.PERSON || tmdbId <= 0 || !hasKey) return emptyList()
+        val endpoint = if (mediaType == MediaType.TV) "/tv/$tmdbId/videos" else "/movie/$tmdbId/videos"
+        return tmdbGet<VideosBlock>(endpoint).results
+    }
+
+    @Immutable
+    data class QuickCardEnrichment(
+        val logoUrl: String?,
+        val backdropUrl: String?,
+        val certification: String?,
+        val runtimeOrSeasons: String?,
+        val genres: List<String>
+    )
+
+    suspend fun fetchQuickCardEnrichment(tmdbId: Int, mediaType: MediaType): QuickCardEnrichment? {
+        if (mediaType == MediaType.PERSON || tmdbId <= 0 || !hasKey) return null
+        return if (mediaType == MediaType.TV) {
+            val payload = tmdbGet<TVAppendPayload>(
+                endpoint = "/tv/$tmdbId",
+                params = mapOf(
+                    "append_to_response" to "images,content_ratings",
+                    "include_image_language" to "en,null"
+                )
+            )
+            val seasonText = payload.numberOfSeasons?.takeIf { it > 0 }?.let { count ->
+                if (count == 1) "1 Season" else "$count Seasons"
+            }
+            QuickCardEnrichment(
+                logoUrl = selectBestLogoPath(payload.images?.logos)?.let { "https://image.tmdb.org/t/p/w500$it" },
+                backdropUrl = payload.backdropPath?.takeIf { it.isNotBlank() }?.let { "https://image.tmdb.org/t/p/w780$it" },
+                certification = selectTVCertification(payload.contentRatings?.results),
+                runtimeOrSeasons = seasonText,
+                genres = payload.genres.orEmpty().map { it.name }.filter { it.isNotBlank() }.take(3)
+            )
+        } else {
+            val payload = tmdbGet<MovieAppendPayload>(
+                endpoint = "/movie/$tmdbId",
+                params = mapOf(
+                    "append_to_response" to "images,release_dates",
+                    "include_image_language" to "en,null"
+                )
+            )
+            val runtimeText = payload.runtime?.takeIf { it > 0 }?.let { r ->
+                val h = r / 60
+                val m = r % 60
+                if (h > 0) "${h}h ${m}m" else "${m}m"
+            }
+            QuickCardEnrichment(
+                logoUrl = selectBestLogoPath(payload.images?.logos)?.let { "https://image.tmdb.org/t/p/w500$it" },
+                backdropUrl = payload.backdropPath?.takeIf { it.isNotBlank() }?.let { "https://image.tmdb.org/t/p/w780$it" },
+                certification = selectMovieCertification(payload.releaseDates?.results),
+                runtimeOrSeasons = runtimeText,
+                genres = payload.genres.orEmpty().map { it.name }.filter { it.isNotBlank() }.take(3)
+            )
+        }
+    }
+
+    fun selectBestTrailer(
+        videos: List<VideoItem>,
+        preferredLang: String = Locale.getDefault().language.ifBlank { "en" }
+    ): VideoItem? {
+        val youtubeVideos = videos.filter { it.site.equals("YouTube", ignoreCase = true) && it.key.isNotBlank() }
+        if (youtubeVideos.isEmpty()) return null
+        return youtubeVideos.sortedWith(
+            compareByDescending<VideoItem> { it.type.equals("Trailer", ignoreCase = true) }
+                .thenByDescending { it.official == true }
+                .thenByDescending {
+                    val lang = it.iso6391?.lowercase(Locale.US)
+                    when {
+                        lang == preferredLang.lowercase(Locale.US) -> 3
+                        lang == "en" -> 2
+                        lang.isNullOrBlank() -> 1
+                        else -> 0
+                    }
+                }
+                .thenByDescending { it.publishedAt.orEmpty() }
+        ).firstOrNull()
     }
 
     suspend fun fetchSeasonEpisodes(tvId: Int, season: Int): List<EpisodeItem> =

@@ -45,6 +45,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
@@ -55,11 +56,13 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -78,6 +81,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.compose.AsyncImagePainter
 import coil.compose.rememberAsyncImagePainter
@@ -88,15 +94,18 @@ import com.cinevault.tv.CineVaultApplication
 import com.cinevault.tv.LocalActiveSharedCardKey
 import com.cinevault.tv.LocalAnimatedVisibilityScope
 import com.cinevault.tv.LocalSharedTransitionScope
+import com.cinevault.tv.data.TrailerRepository
 import com.cinevault.tv.model.LibraryEntry
 import com.cinevault.tv.model.MediaItem
 import com.cinevault.tv.model.MediaType
 import com.cinevault.tv.model.MovieDetail
 import com.cinevault.tv.model.PlaybackProgressItem
 import com.cinevault.tv.model.WatchTarget
+import com.cinevault.tv.player.TrailerPreviewPlayerHolder
 import com.cinevault.tv.ui.components.CineChip
 import com.cinevault.tv.ui.components.CineTVButton
 import com.cinevault.tv.ui.components.ContinueWatchingCardTV
+import com.cinevault.tv.ui.components.ExpandableMovieCard
 import com.cinevault.tv.ui.components.MoviePosterCardTV
 import com.cinevault.tv.ui.components.SectionHeaderTV
 import com.cinevault.tv.ui.components.TVStartBringIntoViewSpec
@@ -138,12 +147,20 @@ fun HomeScreen(
 
     val uiState by homeViewModel.uiState.collectAsState()
     val pendingFocusRestoreKey by homeViewModel.pendingFocusRestoreKey.collectAsState()
+    val activeExpandedCardKey by homeViewModel.activeExpandedCardKey.collectAsState()
     val entries by store.entries.collectAsState()
     val continueWatching by store.continueWatching.collectAsState()
+    val autoplayPreviews by app.layoutModeStore.autoplayPreviews.collectAsState()
+    val networkConnected by app.networkMonitor.isConnected.collectAsState()
+    val lifecycleOwner = LocalLifecycleOwner.current
 
     var heroInteracting by remember { mutableStateOf(false) }
     var isRowBelowFocused by remember { mutableStateOf(false) }
+    var isHeroTrailerPlaying by remember { mutableStateOf(false) }
     var pendingRemoveContinue by remember { mutableStateOf<PlaybackProgressItem?>(null) }
+
+    val trailerRepository = remember { TrailerRepository(app.tmdbService) }
+    val trailerPlayerHolder = remember { TrailerPreviewPlayerHolder(context) }
 
     val homeListState = rememberSaveable(key = "home_list_state", saver = LazyListState.Saver) { LazyListState() }
     val cwRowState = rememberSaveable(key = "cw_row_state", saver = LazyListState.Saver) { LazyListState() }
@@ -153,6 +170,44 @@ fun HomeScreen(
 
     val focusRequesterForKey = remember {
         { key: String -> cardFocusRequesters.getOrPut(key) { FocusRequester() } }
+    }
+
+    val isParentScrolling by remember { derivedStateOf { homeListState.isScrollInProgress } }
+    val autoplayAllowed = remember(
+        autoplayPreviews,
+        networkConnected,
+        isParentScrolling,
+        isHeroTrailerPlaying
+    ) {
+        TrailerRepository.canAutoplay(
+            context = context,
+            autoplaySettingEnabled = autoplayPreviews,
+            networkMonitor = app.networkMonitor,
+            isScrollingFast = isParentScrolling,
+            isHeroTrailerPlaying = isHeroTrailerPlaying
+        )
+    }
+
+    LaunchedEffect(isParentScrolling) {
+        if (isParentScrolling) {
+            homeViewModel.setExpandedCardKey(null)
+            trailerPlayerHolder.stopAndDetach()
+        }
+    }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) {
+                homeViewModel.setExpandedCardKey(null)
+                trailerPlayerHolder.pauseForLifecycle()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            homeViewModel.setExpandedCardKey(null)
+            trailerPlayerHolder.release()
+        }
     }
 
     val activeAccent by animateColorAsState(
@@ -374,7 +429,21 @@ fun HomeScreen(
                                     onOpenDetail(item)
                                 },
                                 onSeeAll = { onOpenSeeAll("Continue Browsing", uiState.recentMediaItems) },
-                                onRowFocus = { isRowBelowFocused = true }
+                                onRowFocus = { isRowBelowFocused = true },
+                                enableExpandableCards = true,
+                                isParentScrolling = isParentScrolling,
+                                isHeroTrailerPlaying = isHeroTrailerPlaying,
+                                autoplayAllowed = autoplayAllowed,
+                                activeExpandedCardKey = activeExpandedCardKey,
+                                onExpandedCardKeyChanged = { homeViewModel.setExpandedCardKey(it) },
+                                trailerRepository = trailerRepository,
+                                trailerPlayerHolder = trailerPlayerHolder,
+                                onPlayItem = { item ->
+                                    onOpenWatch(item.toWatchTarget(uiState.progressByTmdbId[item.id]))
+                                },
+                                onToggleWatchlist = { homeViewModel.toggleWatchlist(it) },
+                                onToggleLike = { homeViewModel.toggleLike(it) },
+                                onDismissItem = { homeViewModel.dismissItem(it) }
                             )
                         }
                     }
@@ -393,7 +462,21 @@ fun HomeScreen(
                                 onOpenDetail(item)
                             },
                             onSeeAll = { onOpenSeeAll(row.title, row.items) },
-                            onRowFocus = { isRowBelowFocused = true }
+                            onRowFocus = { isRowBelowFocused = true },
+                            enableExpandableCards = true,
+                            isParentScrolling = isParentScrolling,
+                            isHeroTrailerPlaying = isHeroTrailerPlaying,
+                            autoplayAllowed = autoplayAllowed,
+                            activeExpandedCardKey = activeExpandedCardKey,
+                            onExpandedCardKeyChanged = { homeViewModel.setExpandedCardKey(it) },
+                            trailerRepository = trailerRepository,
+                            trailerPlayerHolder = trailerPlayerHolder,
+                            onPlayItem = { item ->
+                                onOpenWatch(item.toWatchTarget(uiState.progressByTmdbId[item.id]))
+                            },
+                            onToggleWatchlist = { homeViewModel.toggleWatchlist(it) },
+                            onToggleLike = { homeViewModel.toggleLike(it) },
+                            onDismissItem = { homeViewModel.dismissItem(it) }
                         )
                     }
                 }
@@ -836,6 +919,7 @@ private fun HeroTitleText(title: String, isMobile: Boolean = false) {
     )
 }
 
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun MediaRowTV(
     title: String,
@@ -848,10 +932,33 @@ fun MediaRowTV(
     onSelect: ((MediaItem) -> Unit)? = null,
     onSelectWithCardKey: ((MediaItem, String) -> Unit)? = null,
     onSeeAll: (() -> Unit)? = null,
-    onRowFocus: (() -> Unit)? = null
+    onRowFocus: (() -> Unit)? = null,
+    enableExpandableCards: Boolean = false,
+    isParentScrolling: Boolean = false,
+    isHeroTrailerPlaying: Boolean = false,
+    autoplayAllowed: Boolean = false,
+    activeExpandedCardKey: String? = null,
+    onExpandedCardKeyChanged: ((String?) -> Unit)? = null,
+    trailerRepository: TrailerRepository? = null,
+    trailerPlayerHolder: TrailerPreviewPlayerHolder? = null,
+    onPlayItem: ((MediaItem) -> Unit)? = null,
+    onToggleWatchlist: ((MediaItem) -> Unit)? = null,
+    onToggleLike: ((MediaItem) -> Unit)? = null,
+    onDismissItem: ((MediaItem) -> Unit)? = null
 ) {
     val isMobile = LocalAppLayoutMode.current == AppLayoutMode.MOBILE
     val rowState = rememberSaveable(key = "row_${cardKeyPrefix}_$title", saver = LazyListState.Saver) { LazyListState() }
+    val isScrolling by remember(isParentScrolling) {
+        derivedStateOf { isParentScrolling || rowState.isScrollInProgress }
+    }
+
+    val firstItemFocusRequester = remember(items, cardKeyPrefix, focusRequesterForKey) {
+        val first = items.firstOrNull() ?: return@remember null
+        val typeKey = if (first.resolvedMediaType == MediaType.TV) "tv" else "movie"
+        val firstKey = "${cardKeyPrefix}_${typeKey}_${first.id}"
+        focusRequesterForKey?.invoke(firstKey)
+    }
+
     Column(
         verticalArrangement = Arrangement.spacedBy(12.dp),
         modifier = Modifier.onFocusChanged { if (it.hasFocus) onRowFocus?.invoke() }
@@ -861,7 +968,12 @@ fun MediaRowTV(
             LazyRow(
                 state = rowState,
                 contentPadding = PaddingValues(horizontal = if (isMobile) 16.dp else 42.dp),
-                horizontalArrangement = Arrangement.spacedBy(if (isMobile) 12.dp else 16.dp)
+                horizontalArrangement = Arrangement.spacedBy(if (isMobile) 12.dp else 16.dp),
+                modifier = if (firstItemFocusRequester != null) {
+                    Modifier.focusRestorer(fallback = firstItemFocusRequester)
+                } else {
+                    Modifier.focusRestorer()
+                }
             ) {
                 items(
                     items = items,
@@ -872,22 +984,56 @@ fun MediaRowTV(
                     val entry = entries["$typeKey:${item.id}"]
                     val progress = progressByTmdbId[item.id]
                     val cardKey = "${cardKeyPrefix}_${typeKey}_${item.id}"
-                    MoviePosterCardTV(
-                        item = item,
-                        cardKey = cardKey,
-                        focusRequester = focusRequesterForKey?.invoke(cardKey),
-                        onFocused = onRowFocus,
-                        accentColor = accentColor,
-                        libraryEntry = entry,
-                        progressItem = progress,
-                        onClick = {
-                            if (onSelectWithCardKey != null) {
-                                onSelectWithCardKey(item, cardKey)
-                            } else {
-                                onSelect?.invoke(item)
+                    if (enableExpandableCards &&
+                        trailerRepository != null &&
+                        trailerPlayerHolder != null &&
+                        onExpandedCardKeyChanged != null
+                    ) {
+                        ExpandableMovieCard(
+                            item = item,
+                            cardKey = cardKey,
+                            accentColor = accentColor,
+                            libraryEntry = entry,
+                            progressItem = progress,
+                            isScrolling = isScrolling,
+                            isHeroTrailerPlaying = isHeroTrailerPlaying,
+                            autoplayAllowed = autoplayAllowed,
+                            activeExpandedCardKey = activeExpandedCardKey,
+                            onExpandedCardKeyChanged = onExpandedCardKeyChanged,
+                            trailerRepository = trailerRepository,
+                            playerHolder = trailerPlayerHolder,
+                            focusRequester = focusRequesterForKey?.invoke(cardKey),
+                            onFocused = onRowFocus,
+                            onOpenDetail = { selectedItem, selectedKey ->
+                                if (onSelectWithCardKey != null) {
+                                    onSelectWithCardKey(selectedItem, selectedKey)
+                                } else {
+                                    onSelect?.invoke(selectedItem)
+                                }
+                            },
+                            onPlay = { selectedItem -> onPlayItem?.invoke(selectedItem) },
+                            onToggleWatchlist = { selectedItem -> onToggleWatchlist?.invoke(selectedItem) },
+                            onToggleLike = { selectedItem -> onToggleLike?.invoke(selectedItem) },
+                            onDismissItem = { selectedItem -> onDismissItem?.invoke(selectedItem) }
+                        )
+                    } else {
+                        MoviePosterCardTV(
+                            item = item,
+                            cardKey = cardKey,
+                            focusRequester = focusRequesterForKey?.invoke(cardKey),
+                            onFocused = onRowFocus,
+                            accentColor = accentColor,
+                            libraryEntry = entry,
+                            progressItem = progress,
+                            onClick = {
+                                if (onSelectWithCardKey != null) {
+                                    onSelectWithCardKey(item, cardKey)
+                                } else {
+                                    onSelect?.invoke(item)
+                                }
                             }
-                        }
-                    )
+                        )
+                    }
                 }
             }
         }

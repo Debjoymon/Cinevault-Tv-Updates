@@ -267,7 +267,9 @@ data class VideoItem(
     val name: String,
     val site: String,
     val type: String,
-    val official: Boolean? = null
+    val official: Boolean? = null,
+    @SerialName("iso_639_1") val iso6391: String? = null,
+    @SerialName("published_at") val publishedAt: String? = null
 ) {
     val youtubeURL: String?
         get() = if (site == "YouTube") "https://www.youtube.com/watch?v=$key" else null

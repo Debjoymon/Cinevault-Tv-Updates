@@ -102,6 +102,7 @@ fun SettingsScreen() {
 
     val activeLayoutMode by layoutStore.activeMode.collectAsState()
     val rememberChoice by layoutStore.rememberChoice.collectAsState()
+    val autoplayPreviews by layoutStore.autoplayPreviews.collectAsState()
     val savedApiKey by tmdb.userApiKey.collectAsState()
     val addons by store.addons.collectAsState()
 
@@ -233,6 +234,59 @@ fun SettingsScreen() {
                     Switch(
                         checked = !rememberChoice,
                         onCheckedChange = { ask -> layoutStore.setAskOnStartup(ask) },
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = CineObsidian,
+                            checkedTrackColor = CineGold
+                        )
+                    )
+                }
+
+                var autoplaySwitchFocused by remember { mutableStateOf(false) }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .tvFocusHighlight(
+                            isFocused = autoplaySwitchFocused,
+                            shape = RoundedCornerShape(12.dp),
+                            glowColor = CineGold,
+                            focusedScale = 1.02f,
+                            focusedElevation = 12.dp,
+                            restingElevation = 0.dp,
+                            cornerRadius = 12.dp
+                        )
+                        .background(CineSurface, RoundedCornerShape(12.dp))
+                        .border(
+                            width = if (autoplaySwitchFocused) 2.5.dp else 0.dp,
+                            color = if (autoplaySwitchFocused) Color.White else Color.Transparent,
+                            shape = RoundedCornerShape(12.dp)
+                        )
+                        .onFocusChanged { autoplaySwitchFocused = it.hasFocus }
+                        .clickable { layoutStore.setAutoplayPreviews(!autoplayPreviews) }
+                        .defaultMinSize(minHeight = if (isMobile) 64.dp else 72.dp)
+                        .padding(horizontal = 16.dp, vertical = 14.dp)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .wrapContentHeight()
+                    ) {
+                        Text(
+                            text = "Autoplay previews",
+                            color = CineTextPrimary,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = if (autoplayPreviews) "Plays muted trailers automatically when dwelling on Home cards" else "Shows still backdrop only when cards expand",
+                            color = CineTextSecondary,
+                            fontSize = 14.sp
+                        )
+                    }
+                    Switch(
+                        checked = autoplayPreviews,
+                        onCheckedChange = { enabled -> layoutStore.setAutoplayPreviews(enabled) },
                         colors = SwitchDefaults.colors(
                             checkedThumbColor = CineObsidian,
                             checkedTrackColor = CineGold

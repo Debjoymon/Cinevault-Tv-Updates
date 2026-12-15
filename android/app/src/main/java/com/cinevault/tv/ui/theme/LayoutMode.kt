@@ -36,6 +36,9 @@ class LayoutModeStore(context: Context) {
     )
     val activeMode: StateFlow<AppLayoutMode?> = _activeMode.asStateFlow()
 
+    private val _autoplayPreviews = MutableStateFlow(prefs.getBoolean(KEY_AUTOPLAY_PREVIEWS, true))
+    val autoplayPreviews: StateFlow<Boolean> = _autoplayPreviews.asStateFlow()
+
     private fun loadSavedMode(): AppLayoutMode? {
         val raw = prefs.getString(KEY_SAVED_MODE, null) ?: return null
         return AppLayoutMode.entries.firstOrNull { it.name == raw }
@@ -63,6 +66,11 @@ class LayoutModeStore(context: Context) {
         prefs.edit().putBoolean(KEY_REMEMBER_CHOICE, remember).apply()
     }
 
+    fun setAutoplayPreviews(enabled: Boolean) {
+        _autoplayPreviews.value = enabled
+        prefs.edit().putBoolean(KEY_AUTOPLAY_PREVIEWS, enabled).apply()
+    }
+
     fun reopenStartupChooser() {
         _activeMode.value = null
     }
@@ -70,6 +78,7 @@ class LayoutModeStore(context: Context) {
     companion object {
         private const val KEY_REMEMBER_CHOICE = "remember_layout_choice"
         private const val KEY_SAVED_MODE = "saved_layout_mode"
+        private const val KEY_AUTOPLAY_PREVIEWS = "autoplay_previews"
 
         fun isTelevisionDevice(context: Context): Boolean {
             val uiMode = context.getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager

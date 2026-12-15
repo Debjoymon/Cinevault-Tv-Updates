@@ -45,6 +45,7 @@ class LibraryStore(
     private val continueWatchingKey = "cinevault.tv.library.continueWatching.v1"
     private val searchesKey = "cinevault.tv.searches.v1"
     private val addonsKey = "cinevault.tv.addons.v1"
+    private val dismissedKey = "cinevault.tv.dismissed.v1"
 
     private val _entries = MutableStateFlow<Map<String, LibraryEntry>>(loadEntries())
     val entries: StateFlow<Map<String, LibraryEntry>> = _entries.asStateFlow()
@@ -60,6 +61,9 @@ class LibraryStore(
 
     private val _addons = MutableStateFlow<List<InstalledAddon>>(loadAddons())
     val addons: StateFlow<List<InstalledAddon>> = _addons.asStateFlow()
+
+    private val _dismissedIds = MutableStateFlow<Set<String>>(loadDismissed())
+    val dismissedIds: StateFlow<Set<String>> = _dismissedIds.asStateFlow()
 
     private fun loadEntries(): Map<String, LibraryEntry> = runCatching {
         prefs.getString(entriesKey, null)?.let { json.decodeFromString<Map<String, LibraryEntry>>(it) }
@@ -81,6 +85,10 @@ class LibraryStore(
         prefs.getString(addonsKey, null)?.let { json.decodeFromString<List<InstalledAddon>>(it) }
     }.getOrNull() ?: emptyList()
 
+    private fun loadDismissed(): Set<String> = runCatching {
+        prefs.getString(dismissedKey, null)?.let { json.decodeFromString<Set<String>>(it) }
+    }.getOrNull() ?: emptySet()
+
     private fun persistEntries(map: Map<String, LibraryEntry>) {
         prefs.edit().putString(entriesKey, json.encodeToString(map)).apply()
     }
@@ -99,6 +107,23 @@ class LibraryStore(
 
     private fun persistAddons(list: List<InstalledAddon>) {
         prefs.edit().putString(addonsKey, json.encodeToString(list)).apply()
+    }
+
+    private fun persistDismissed(ids: Set<String>) {
+        prefs.edit().putString(dismissedKey, json.encodeToString(ids)).apply()
+    }
+
+    fun dismissItem(item: MediaItem) {
+        val key = keyFor(item)
+        if (_dismissedIds.value.contains(key)) return
+        val next = _dismissedIds.value + key
+        _dismissedIds.value = next
+        persistDismissed(next)
+    }
+
+    fun clearDismissed() {
+        _dismissedIds.value = emptySet()
+        persistDismissed(emptySet())
     }
 
     // MARK: - Playback Progress

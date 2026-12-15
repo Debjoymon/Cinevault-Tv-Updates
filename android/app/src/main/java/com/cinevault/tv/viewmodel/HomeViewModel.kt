@@ -57,6 +57,9 @@ class HomeViewModel : ViewModel() {
     private val _activeSharedCardKey = MutableStateFlow<String?>(null)
     val activeSharedCardKey: StateFlow<String?> = _activeSharedCardKey.asStateFlow()
 
+    private val _activeExpandedCardKey = MutableStateFlow<String?>(null)
+    val activeExpandedCardKey: StateFlow<String?> = _activeExpandedCardKey.asStateFlow()
+
     private var lastLoadedApiKey: String? = null
 
     private data class FeedDataState(
@@ -64,6 +67,12 @@ class HomeViewModel : ViewModel() {
         val isLoading: Boolean,
         val errorMessage: String?,
         val activeFilter: String
+    )
+
+    private data class LibrarySignals(
+        val recentCountItems: List<MediaItem>,
+        val progressByTmdbId: Map<Int, PlaybackProgressItem>,
+        val dismissedIds: Set<String>
     )
 
     private val feedDataFlow = combine(
@@ -75,22 +84,35 @@ class HomeViewModel : ViewModel() {
         FeedDataState(feed, isLoading, errorMessage, activeFilter)
     }
 
+    private val librarySignalsFlow = combine(
+        store.recentHistory,
+        store.continueWatching,
+        store.dismissedIds
+    ) { recentHistory, continueWatching, dismissedIds ->
+        val recentItems = recentHistory
+            .map { it.toMediaItem() }
+            .filterNot { dismissedIds.contains(store.keyFor(it)) }
+        LibrarySignals(
+            recentCountItems = recentItems,
+            progressByTmdbId = continueWatching.associateBy { it.tmdbId },
+            dismissedIds = dismissedIds
+        )
+    }
+
     val uiState: StateFlow<HomeUiState> = combine(
         feedDataFlow,
         _heroIndex,
         _heroPalette,
-        store.recentHistory,
-        store.continueWatching
-    ) { feedState, heroIdx, palette, recentHistory, continueWatching ->
+        librarySignalsFlow
+    ) { feedState, heroIdx, palette, signals ->
         val feed = feedState.feed
         val filter = feedState.activeFilter
-        val rows = if (feed != null) buildFilteredRows(filter, feed) else emptyList()
-        val recentItems = if (filter == "all" && recentHistory.isNotEmpty()) {
-            recentHistory.map { it.toMediaItem() }
+        val rows = if (feed != null) {
+            buildFilteredRows(filter, feed, signals.dismissedIds)
         } else {
             emptyList()
         }
-        val progressMap = continueWatching.associateBy { it.tmdbId }
+        val recentItems = if (filter == "all") signals.recentCountItems else emptyList()
         val err = feedState.errorMessage
         HomeUiState(
             feed = feed,
@@ -101,7 +123,7 @@ class HomeViewModel : ViewModel() {
             heroPalette = palette,
             rows = rows,
             recentMediaItems = recentItems,
-            progressByTmdbId = progressMap,
+            progressByTmdbId = signals.progressByTmdbId,
             isKeyMissing = !tmdb.hasKey || err.orEmpty().contains("401") || err.orEmpty().contains("API key")
         )
     }
@@ -183,47 +205,73 @@ class HomeViewModel : ViewModel() {
         _pendingFocusRestoreKey.value = null
     }
 
+    fun setExpandedCardKey(cardKey: String?) {
+        _activeExpandedCardKey.value = cardKey
+    }
+
+    fun toggleWatchlist(item: MediaItem) {
+        store.toggleWatchlist(item)
+    }
+
+    fun toggleLike(item: MediaItem) {
+        store.toggleFavorite(item)
+    }
+
+    fun dismissItem(item: MediaItem) {
+        store.dismissItem(item)
+        _activeExpandedCardKey.value = null
+    }
+
     fun activeHero(): MovieDetail? {
         val heroes = _feed.value?.heroes.orEmpty()
         return heroes.getOrNull(_heroIndex.value)
     }
 
-    private fun buildFilteredRows(activeFilter: String, currentFeed: HomeFeed): List<HomeRow> = buildList {
-        if ((activeFilter == "all" || activeFilter == "action") && currentFeed.actionMovies.isNotEmpty()) {
-            add(HomeRow("Action & Adrenaline", currentFeed.actionMovies))
+    private fun buildFilteredRows(
+        activeFilter: String,
+        currentFeed: HomeFeed,
+        dismissedIds: Set<String>
+    ): List<HomeRow> = buildList {
+        fun addRow(title: String, source: List<MediaItem>) {
+            val filtered = if (dismissedIds.isEmpty()) source else {
+                source.filterNot { dismissedIds.contains(store.keyFor(it)) }
+            }
+            if (filtered.isNotEmpty()) add(HomeRow(title, filtered))
         }
-        if ((activeFilter == "all" || activeFilter == "scifi") && currentFeed.sciFiMovies.isNotEmpty()) {
-            add(HomeRow("Sci-Fi & Cyberpunk", currentFeed.sciFiMovies))
+
+        if (activeFilter == "all" || activeFilter == "action") {
+            addRow("Action & Adrenaline", currentFeed.actionMovies)
         }
-        if ((activeFilter == "all" || activeFilter == "animation") && currentFeed.animationMovies.isNotEmpty()) {
-            add(HomeRow("Animation & Anime Hits", currentFeed.animationMovies))
+        if (activeFilter == "all" || activeFilter == "scifi") {
+            addRow("Sci-Fi & Cyberpunk", currentFeed.sciFiMovies)
         }
-        if ((activeFilter == "all" || activeFilter == "thriller") && currentFeed.thrillerMovies.isNotEmpty()) {
-            add(HomeRow("Crime & Mind-Bending Thrillers", currentFeed.thrillerMovies))
+        if (activeFilter == "all" || activeFilter == "animation") {
+            addRow("Animation & Anime Hits", currentFeed.animationMovies)
         }
-        if ((activeFilter == "all" || activeFilter == "comedy") && currentFeed.comedyMovies.isNotEmpty()) {
-            add(HomeRow("Comedy Spotlight", currentFeed.comedyMovies))
+        if (activeFilter == "all" || activeFilter == "thriller") {
+            addRow("Crime & Mind-Bending Thrillers", currentFeed.thrillerMovies)
         }
-        if ((activeFilter == "all" || activeFilter == "horror") && currentFeed.horrorMovies.isNotEmpty()) {
-            add(HomeRow("Horror & Suspense", currentFeed.horrorMovies))
+        if (activeFilter == "all" || activeFilter == "comedy") {
+            addRow("Comedy Spotlight", currentFeed.comedyMovies)
         }
-        if (activeFilter in setOf("all", "action", "scifi", "thriller") && currentFeed.trending.isNotEmpty()) {
-            add(HomeRow("Trending This Week", currentFeed.trending))
+        if (activeFilter == "all" || activeFilter == "horror") {
+            addRow("Horror & Suspense", currentFeed.horrorMovies)
         }
-        if (activeFilter in setOf("all", "action", "comedy") && currentFeed.popularMovies.isNotEmpty()) {
-            add(HomeRow("Popular Movies", currentFeed.popularMovies))
+        if (activeFilter in setOf("all", "action", "scifi", "thriller")) {
+            addRow("Trending This Week", currentFeed.trending)
         }
-        if (activeFilter in setOf("all", "animation") && currentFeed.popularTV.isNotEmpty()) {
-            add(HomeRow("Popular TV Shows", currentFeed.popularTV))
+        if (activeFilter in setOf("all", "action", "comedy")) {
+            addRow("Popular Movies", currentFeed.popularMovies)
         }
-        if (activeFilter in setOf("all", "horror") && currentFeed.nowPlaying.isNotEmpty()) {
-            add(HomeRow("Now Playing in Theaters", currentFeed.nowPlaying))
+        if (activeFilter in setOf("all", "animation")) {
+            addRow("Popular TV Shows", currentFeed.popularTV)
         }
-        if ((activeFilter == "all" || activeFilter == "top") && currentFeed.topRated.isNotEmpty()) {
-            add(HomeRow("Top Rated Movies", currentFeed.topRated))
+        if (activeFilter in setOf("all", "horror")) {
+            addRow("Now Playing in Theaters", currentFeed.nowPlaying)
         }
-        if ((activeFilter == "all" || activeFilter == "top") && currentFeed.topTV.isNotEmpty()) {
-            add(HomeRow("Top Rated TV Shows", currentFeed.topTV))
+        if (activeFilter == "all" || activeFilter == "top") {
+            addRow("Top Rated Movies", currentFeed.topRated)
+            addRow("Top Rated TV Shows", currentFeed.topTV)
         }
     }
 }
