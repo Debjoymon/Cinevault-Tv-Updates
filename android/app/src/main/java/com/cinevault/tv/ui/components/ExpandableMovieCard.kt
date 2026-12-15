@@ -801,8 +801,7 @@ private fun ExpandedCardInfoPanel(
 
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(5.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-            verticalAlignment = Alignment.CenterVertically
+            verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             if (hasRating) {
                 Text(

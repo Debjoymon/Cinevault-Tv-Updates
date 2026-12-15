@@ -516,6 +516,9 @@ fun WatchScreen(
                 }
                 else -> {
                     val resOptions = remember(availableResolutions) { listOf("All") + availableResolutions }
+                    val langOptions = remember(availableLanguages) { listOf("All") + availableLanguages }
+                    val downloadsById = remember(downloads) { downloads.associateBy { it.id } }
+
                     if (availableResolutions.isNotEmpty()) {
                         item(key = "res_filters", contentType = "filter_row") {
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -529,7 +532,6 @@ fun WatchScreen(
                             }
                         }
                     }
-                    val langOptions = remember(availableLanguages) { listOf("All") + availableLanguages }
                     if (availableLanguages.isNotEmpty()) {
                         item(key = "lang_filters", contentType = "filter_row") {
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -544,7 +546,6 @@ fun WatchScreen(
                         }
                     }
 
-                    val downloadsById = remember(downloads) { downloads.associateBy { it.id } }
                     items(filteredStreams, key = { it.id }, contentType = { "stream_card" }) { stream ->
                         val url = stream.url ?: return@items
                         val dlKey = downloadManager.downloadKey(
