@@ -1,6 +1,6 @@
-package com.cinevault.tv.ui.screens
-
 @file:OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+
+package com.cinevault.tv.ui.screens
 
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.ExperimentalSharedTransitionApi
