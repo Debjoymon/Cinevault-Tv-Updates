@@ -1,0 +1,8 @@
+{
+  "name": "Remix Remix CineVault tv android",
+  "description": "Discover movies, TV shows, actors, trailers and legal streaming availability.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

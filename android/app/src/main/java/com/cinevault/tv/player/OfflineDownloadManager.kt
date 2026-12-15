@@ -1,0 +1,290 @@
+package com.cinevault.tv.player
+
+import android.content.Context
+import android.net.Uri
+import androidx.annotation.OptIn
+import androidx.media3.common.MimeTypes
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.database.StandaloneDatabaseProvider
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.cache.CacheDataSource
+import androidx.media3.datasource.cache.NoOpCacheEvictor
+import androidx.media3.datasource.cache.SimpleCache
+import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.offline.Download
+import androidx.media3.exoplayer.offline.DownloadManager
+import androidx.media3.exoplayer.offline.DownloadRequest
+import com.cinevault.tv.model.MediaType
+import com.cinevault.tv.model.OfflineDownloadItem
+import com.cinevault.tv.model.OfflineDownloadState
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import okhttp3.OkHttpClient
+import java.io.File
+import java.security.MessageDigest
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+
+@OptIn(UnstableApi::class)
+class OfflineDownloadManager(private val context: Context) {
+    private val prefs = context.getSharedPreferences("cinevault_downloads", Context.MODE_PRIVATE)
+    private val storageKey = "cinevault.tv.offlineDownloads.v1"
+    private val json = Json {
+        ignoreUnknownKeys = true
+        encodeDefaults = true
+    }
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private var pollingJob: Job? = null
+
+    private val httpClient: OkHttpClient = OkHttpClient.Builder()
+        .connectTimeout(20, TimeUnit.SECONDS)
+        .readTimeout(30, TimeUnit.SECONDS)
+        .followRedirects(true)
+        .followSslRedirects(true)
+        .build()
+
+    private val okHttpDataSourceFactory = OkHttpDataSource.Factory(httpClient)
+        .setUserAgent("CineVaultTV/1.0 (AndroidTV; ExoPlayer)")
+
+    private val upstreamDataSourceFactory: DataSource.Factory =
+        DefaultDataSource.Factory(context, okHttpDataSourceFactory)
+
+    private val databaseProvider = StandaloneDatabaseProvider(context)
+
+    val downloadCache: SimpleCache by lazy {
+        val dir = File(context.filesDir, "media3_offline_cache")
+        if (!dir.exists()) dir.mkdirs()
+        SimpleCache(dir, NoOpCacheEvictor(), databaseProvider)
+    }
+
+    val media3DownloadManager: DownloadManager by lazy {
+        DownloadManager(
+            context,
+            databaseProvider,
+            downloadCache,
+            upstreamDataSourceFactory,
+            Executors.newFixedThreadPool(2)
+        ).apply {
+            maxParallelDownloads = 2
+            addListener(object : DownloadManager.Listener {
+                override fun onDownloadChanged(
+                    downloadManager: DownloadManager,
+                    download: Download,
+                    finalException: Exception?
+                ) {
+                    syncDownloadUpdate(download, finalException)
+                }
+
+                override fun onDownloadRemoved(downloadManager: DownloadManager, download: Download) {
+                    removeMetadata(download.request.id)
+                }
+            })
+        }
+    }
+
+    private val _downloads = MutableStateFlow<List<OfflineDownloadItem>>(loadPersisted())
+    val downloads: StateFlow<List<OfflineDownloadItem>> = _downloads.asStateFlow()
+
+    init {
+        reconcilePersistedWithMedia3()
+    }
+
+    fun buildPlaybackDataSourceFactory(): DataSource.Factory {
+        return CacheDataSource.Factory()
+            .setCache(downloadCache)
+            .setUpstreamDataSourceFactory(upstreamDataSourceFactory)
+            .setCacheWriteDataSinkFactory(null)
+            .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+    }
+
+    fun downloadKey(
+        tmdbId: Int,
+        mediaType: MediaType,
+        season: Int?,
+        episode: Int?,
+        sourceUrl: String
+    ): String {
+        if (tmdbId > 0) {
+            return "${mediaType.rawValue}:$tmdbId:${season ?: 0}:${episode ?: 0}"
+        }
+        val digest = MessageDigest.getInstance("SHA-256").digest(sourceUrl.toByteArray())
+        val hex = digest.take(12).joinToString("") { String.format(java.util.Locale.US, "%02x", it) }
+        return "url:$hex"
+    }
+
+    fun itemFor(id: String): OfflineDownloadItem? = _downloads.value.firstOrNull { it.id == id }
+
+    fun startDownload(
+        id: String,
+        tmdbId: Int,
+        mediaType: MediaType,
+        title: String,
+        subtitle: String?,
+        posterPath: String?,
+        sourceUrl: String
+    ) {
+        val existing = _downloads.value.firstOrNull { it.id == id && it.state == OfflineDownloadState.DOWNLOADING }
+        if (existing != null) return
+
+        val item = OfflineDownloadItem(
+            id = id,
+            tmdbId = tmdbId,
+            mediaType = mediaType.rawValue,
+            title = title,
+            subtitle = subtitle,
+            posterPath = posterPath,
+            sourceURLString = sourceUrl,
+            localUriString = sourceUrl,
+            progress = 0.0,
+            state = OfflineDownloadState.DOWNLOADING,
+            errorMessage = null,
+            downloadedAtMillis = System.currentTimeMillis()
+        )
+        val next = listOf(item) + _downloads.value.filterNot { it.id == id }
+        _downloads.value = next
+        persist(next)
+
+        val lower = sourceUrl.lowercase(java.util.Locale.US)
+        val reqBuilder = DownloadRequest.Builder(id, Uri.parse(sourceUrl))
+        when {
+            lower.contains(".m3u8") -> reqBuilder.setMimeType(MimeTypes.APPLICATION_M3U8)
+            lower.contains(".mpd") -> reqBuilder.setMimeType(MimeTypes.APPLICATION_MPD)
+        }
+        media3DownloadManager.addDownload(reqBuilder.build())
+        media3DownloadManager.resumeDownloads()
+        ensurePolling()
+    }
+
+    fun cancelOrDelete(id: String) {
+        runCatching { media3DownloadManager.removeDownload(id) }
+        removeMetadata(id)
+    }
+
+    fun clearAll() {
+        runCatching { media3DownloadManager.removeAllDownloads() }
+        _downloads.value = emptyList()
+        persist(emptyList())
+    }
+
+    private fun removeMetadata(id: String) {
+        val next = _downloads.value.filterNot { it.id == id }
+        _downloads.value = next
+        persist(next)
+    }
+
+    private fun syncDownloadUpdate(download: Download, finalException: Exception?) {
+        val id = download.request.id
+        val current = _downloads.value.toMutableList()
+        val idx = current.indexOfFirst { it.id == id }
+        if (idx < 0) return
+
+        val pct = (download.percentDownloaded.takeIf { it >= 0f } ?: 0f) / 100.0
+        val mappedState = when (download.state) {
+            Download.STATE_COMPLETED -> OfflineDownloadState.COMPLETED
+            Download.STATE_FAILED -> OfflineDownloadState.FAILED
+            Download.STATE_REMOVING -> {
+                current.removeAt(idx)
+                _downloads.value = current
+                persist(current)
+                return
+            }
+            else -> OfflineDownloadState.DOWNLOADING
+        }
+
+        current[idx] = current[idx].copy(
+            progress = if (mappedState == OfflineDownloadState.COMPLETED) 1.0 else pct.coerceIn(0.0, 1.0),
+            state = mappedState,
+            errorMessage = if (mappedState == OfflineDownloadState.FAILED) {
+                finalException?.localizedMessage ?: "Download failed"
+            } else null,
+            downloadedAtMillis = if (mappedState == OfflineDownloadState.COMPLETED) {
+                System.currentTimeMillis()
+            } else current[idx].downloadedAtMillis
+        )
+        _downloads.value = current
+        persist(current)
+    }
+
+    private fun ensurePolling() {
+        if (pollingJob?.isActive == true) return
+        pollingJob = scope.launch {
+            while (isActive) {
+                val active = media3DownloadManager.currentDownloads
+                if (active.isEmpty()) break
+                var changed = false
+                val list = _downloads.value.toMutableList()
+                for (dl in active) {
+                    val idx = list.indexOfFirst { it.id == dl.request.id }
+                    if (idx >= 0 && dl.percentDownloaded >= 0f) {
+                        val p = (dl.percentDownloaded / 100.0).coerceIn(0.0, 1.0)
+                        if (kotlin.math.abs(list[idx].progress - p) >= 0.01) {
+                            list[idx] = list[idx].copy(progress = p)
+                            changed = true
+                        }
+                    }
+                }
+                if (changed) {
+                    _downloads.value = list
+                }
+                delay(750L)
+            }
+        }
+    }
+
+    private fun reconcilePersistedWithMedia3() {
+        val dm = media3DownloadManager
+        scope.launch(Dispatchers.IO) {
+            val current = _downloads.value.toMutableList()
+            var changed = false
+            for (i in current.indices) {
+                val item = current[i]
+                val dl = runCatching { dm.downloadIndex.getDownload(item.id) }.getOrNull()
+                if (dl != null) {
+                    when (dl.state) {
+                        Download.STATE_COMPLETED -> if (item.state != OfflineDownloadState.COMPLETED) {
+                            current[i] = item.copy(state = OfflineDownloadState.COMPLETED, progress = 1.0)
+                            changed = true
+                        }
+                        Download.STATE_FAILED -> if (item.state != OfflineDownloadState.FAILED) {
+                            current[i] = item.copy(state = OfflineDownloadState.FAILED, errorMessage = "Download failed")
+                            changed = true
+                        }
+                        else -> Unit
+                    }
+                } else if (item.state == OfflineDownloadState.DOWNLOADING) {
+                    current[i] = item.copy(state = OfflineDownloadState.FAILED, errorMessage = "Download interrupted")
+                    changed = true
+                }
+            }
+            kotlinx.coroutines.withContext(Dispatchers.Main) {
+                if (changed) {
+                    _downloads.value = current
+                    persist(current)
+                }
+                if (dm.currentDownloads.isNotEmpty()) {
+                    ensurePolling()
+                }
+            }
+        }
+    }
+
+    private fun loadPersisted(): List<OfflineDownloadItem> = runCatching {
+        prefs.getString(storageKey, null)?.let { json.decodeFromString<List<OfflineDownloadItem>>(it) }
+    }.getOrNull() ?: emptyList()
+
+    private fun persist(list: List<OfflineDownloadItem>) {
+        prefs.edit().putString(storageKey, json.encodeToString(list)).apply()
+    }
+}

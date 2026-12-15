@@ -1,0 +1,1371 @@
+package com.cinevault.tv.ui.player
+
+import android.app.Activity
+import android.content.pm.ActivityInfo
+import android.graphics.Color as AndroidColor
+import android.view.KeyEvent as AndroidKeyEvent
+import android.view.ViewGroup
+import android.view.WindowManager
+import androidx.activity.compose.BackHandler
+import androidx.annotation.OptIn
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.displayCutoutPadding
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.AspectRatio
+import androidx.compose.material.icons.filled.Audiotrack
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.ClosedCaption
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.FastForward
+import androidx.compose.material.icons.filled.FastRewind
+import androidx.compose.material.icons.filled.Forward10
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Replay10
+import androidx.compose.material.icons.filled.ScreenRotation
+import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material.icons.filled.Translate
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.changedToUp
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.ui.AspectRatioFrameLayout
+import androidx.media3.ui.CaptionStyleCompat
+import androidx.media3.ui.PlayerView
+import com.cinevault.tv.CineVaultApplication
+import com.cinevault.tv.model.SubtitleTrackItem
+import com.cinevault.tv.player.CineVaultExoEngine
+import com.cinevault.tv.player.formatMediaTime
+import com.cinevault.tv.player.formatPlaybackSpeed
+import com.cinevault.tv.ui.components.CineChip
+import com.cinevault.tv.ui.components.CineInteractiveSurface
+import com.cinevault.tv.ui.components.CineTVButton
+import com.cinevault.tv.ui.components.CineTVIconButton
+import com.cinevault.tv.ui.components.tvFocusHighlight
+import com.cinevault.tv.ui.theme.AppLayoutMode
+import com.cinevault.tv.ui.theme.CineBorder
+import com.cinevault.tv.ui.theme.CineCard
+import com.cinevault.tv.ui.theme.CineGold
+import com.cinevault.tv.ui.theme.CineObsidian
+import com.cinevault.tv.ui.theme.CineSurface
+import com.cinevault.tv.ui.theme.CineTextPrimary
+import com.cinevault.tv.ui.theme.CineTextSecondary
+import com.cinevault.tv.ui.theme.LocalAppLayoutMode
+import java.util.Locale
+import kotlin.math.roundToInt
+
+@OptIn(UnstableApi::class)
+@Composable
+fun ExoPlayerScreen(
+    streamUrl: String,
+    title: String,
+    subtitle: String?,
+    resumeTimeSeconds: Double?,
+    nextEpisodeLabel: String?,
+    externalSubtitles: List<SubtitleTrackItem>,
+    onSaveProgress: (Double, Double) -> Unit,
+    onPlayNextEpisode: (() -> Unit)?,
+    onCloseWithError: (String?) -> Unit
+) {
+    val context = LocalContext.current
+    val downloadManager = remember { CineVaultApplication.instance.downloadManager }
+
+    val engine = remember(streamUrl, subtitle) {
+        CineVaultExoEngine(
+            context = context,
+            downloadManager = downloadManager,
+            streamUrl = streamUrl,
+            title = title,
+            subtitle = subtitle,
+            resumeTimeSeconds = resumeTimeSeconds,
+            hasNextEpisode = onPlayNextEpisode != null && nextEpisodeLabel != null,
+            initialExternalSubtitles = externalSubtitles,
+            onSaveProgress = onSaveProgress,
+            onPlayNextEpisode = onPlayNextEpisode,
+            onError = { errMsg -> onCloseWithError(errMsg) }
+        )
+    }
+
+    val isMobile = LocalAppLayoutMode.current == AppLayoutMode.MOBILE
+    var showTrackPicker by remember { mutableStateOf(false) }
+    var isLandscapeLocked by remember { mutableStateOf(false) }
+    var isRootFocused by remember { mutableStateOf(false) }
+    val rootFocusRequester = remember { FocusRequester() }
+    val playPauseFocusRequester = remember { FocusRequester() }
+    val upNextPlayFocusRequester = remember { FocusRequester() }
+    val audioSubsFocusRequester = remember { FocusRequester() }
+
+    LaunchedEffect(isMobile, isLandscapeLocked) {
+        if (isMobile) {
+            (context as? Activity)?.requestedOrientation = if (isLandscapeLocked) {
+                ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            } else {
+                ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            }
+        }
+    }
+
+    // Keep screen awake & hide system bars during playback
+    DisposableEffect(isMobile) {
+        val activity = context as? Activity
+        val window = activity?.window
+        window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        val controller = window?.let { WindowCompat.getInsetsController(it, it.decorView) }
+        controller?.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        controller?.hide(WindowInsetsCompat.Type.systemBars())
+
+        onDispose {
+            window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            controller?.show(WindowInsetsCompat.Type.systemBars())
+            if (isMobile) {
+                activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            }
+        }
+    }
+
+    DisposableEffect(engine) {
+        onDispose {
+            engine.release()
+        }
+    }
+
+    LaunchedEffect(externalSubtitles) {
+        engine.updateExternalSubtitles(externalSubtitles)
+    }
+
+    val isPlaying by engine.isPlaying.collectAsState()
+    val isBuffering by engine.isBuffering.collectAsState()
+    val currentTime by engine.currentTimeSeconds.collectAsState()
+    val duration by engine.durationSeconds.collectAsState()
+    val showControls by engine.showControls.collectAsState()
+    val isZoomedFill by engine.isZoomedFill.collectAsState()
+    val playbackSpeed by engine.playbackSpeed.collectAsState()
+    val hasSelectedSubtitle by engine.hasSelectedSubtitle.collectAsState()
+    val skipFlash by engine.skipFlashDirection.collectAsState()
+    val statusBanner by engine.statusBannerText.collectAsState()
+    val shouldShowSkipIntro by engine.shouldShowSkipIntro.collectAsState()
+    val nextEpCountdown by engine.nextEpisodeCountdown.collectAsState()
+    val nextEpCancelled by engine.nextEpisodeCancelled.collectAsState()
+
+    LaunchedEffect(showControls, showTrackPicker) {
+        if (showControls && !showTrackPicker) {
+            runCatching { playPauseFocusRequester.requestFocus() }
+        } else if (!showControls && !showTrackPicker) {
+            runCatching { rootFocusRequester.requestFocus() }
+        }
+    }
+
+    LaunchedEffect(nextEpCountdown != null, nextEpCancelled, showControls, showTrackPicker) {
+        if (nextEpCountdown != null && nextEpisodeLabel != null && !nextEpCancelled && !showControls && !showTrackPicker) {
+            runCatching { upNextPlayFocusRequester.requestFocus() }
+        }
+    }
+
+    BackHandler {
+        when {
+            showTrackPicker -> showTrackPicker = false
+            showControls -> engine.setControlsVisible(false)
+            else -> onCloseWithError(null)
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black)
+            .onPreviewKeyEvent { event ->
+                if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                val keyCode = event.nativeKeyEvent.keyCode
+
+                if (showTrackPicker) {
+                    if (keyCode == AndroidKeyEvent.KEYCODE_BACK) {
+                        showTrackPicker = false
+                        return@onPreviewKeyEvent true
+                    }
+                    return@onPreviewKeyEvent false
+                }
+
+                when (keyCode) {
+                    AndroidKeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
+                    AndroidKeyEvent.KEYCODE_SPACE -> {
+                        engine.togglePlayPause()
+                        true
+                    }
+                    AndroidKeyEvent.KEYCODE_MEDIA_PLAY -> {
+                        engine.play()
+                        true
+                    }
+                    AndroidKeyEvent.KEYCODE_MEDIA_PAUSE -> {
+                        engine.pause()
+                        true
+                    }
+                    AndroidKeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> {
+                        engine.skipBy(10.0, showFlash = true)
+                        true
+                    }
+                    AndroidKeyEvent.KEYCODE_MEDIA_REWIND -> {
+                        engine.skipBy(-10.0, showFlash = true)
+                        true
+                    }
+                    AndroidKeyEvent.KEYCODE_CAPTIONS,
+                    AndroidKeyEvent.KEYCODE_MEDIA_AUDIO_TRACK -> {
+                        engine.showControlsTemporarily(keepVisibleIfPaused = true)
+                        showTrackPicker = true
+                        true
+                    }
+                    AndroidKeyEvent.KEYCODE_DPAD_LEFT -> {
+                        if (!showControls && isRootFocused) {
+                            engine.skipBy(-10.0, showFlash = true)
+                            true
+                        } else {
+                            engine.resetAutoHideTimerIfNeeded()
+                            false
+                        }
+                    }
+                    AndroidKeyEvent.KEYCODE_DPAD_RIGHT -> {
+                        if (!showControls && isRootFocused) {
+                            engine.skipBy(10.0, showFlash = true)
+                            true
+                        } else {
+                            engine.resetAutoHideTimerIfNeeded()
+                            false
+                        }
+                    }
+                    AndroidKeyEvent.KEYCODE_DPAD_UP,
+                    AndroidKeyEvent.KEYCODE_DPAD_DOWN -> {
+                        if (!showControls && isRootFocused) {
+                            engine.showControlsTemporarily()
+                            true
+                        } else {
+                            engine.resetAutoHideTimerIfNeeded()
+                            false
+                        }
+                    }
+                    AndroidKeyEvent.KEYCODE_DPAD_CENTER,
+                    AndroidKeyEvent.KEYCODE_ENTER -> {
+                        if (!showControls && isRootFocused) {
+                            engine.togglePlayPause()
+                            true
+                        } else {
+                            engine.resetAutoHideTimerIfNeeded()
+                            false
+                        }
+                    }
+                    else -> false
+                }
+            }
+            .onFocusChanged { isRootFocused = it.isFocused }
+            .focusRequester(rootFocusRequester)
+            .focusable()
+    ) {
+        // Native Media3 ExoPlayer Surface
+        AndroidView(
+            factory = { ctx ->
+                PlayerView(ctx).apply {
+                    layoutParams = ViewGroup.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT
+                    )
+                    useController = false
+                    isClickable = false
+                    isFocusable = false
+                    isFocusableInTouchMode = false
+                    setKeepContentOnPlayerReset(true)
+                    setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
+                    subtitleView?.setStyle(
+                        CaptionStyleCompat(
+                            AndroidColor.WHITE,
+                            AndroidColor.argb(140, 0, 0, 0),
+                            AndroidColor.TRANSPARENT,
+                            CaptionStyleCompat.EDGE_TYPE_OUTLINE,
+                            AndroidColor.BLACK,
+                            null
+                        )
+                    )
+                    player = engine.exoPlayer
+                }
+            },
+            update = { view ->
+                if (view.player !== engine.exoPlayer) {
+                    view.player = engine.exoPlayer
+                }
+                view.resizeMode = if (isZoomedFill) {
+                    AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                } else {
+                    AspectRatioFrameLayout.RESIZE_MODE_FIT
+                }
+                // Dynamically lift subtitles above controls when controls are visible, and back down when hidden
+                val isTV = !isMobile
+                val subBottomPad = if (showControls) {
+                    if (isTV) 155 else 135
+                } else {
+                    if (isTV) 27 else 16
+                }
+                val subBottomPadPx = (subBottomPad * view.resources.displayMetrics.density).toInt()
+                view.subtitleView?.setPadding(0, 0, 0, subBottomPadPx)
+            },
+            modifier = Modifier.fillMaxSize()
+        )
+
+        // Interactive gesture & mouse surface:
+        // - Mouse hover/move: reveals HUD and resets auto-hide timer
+        // - Mouse scroll wheel: scroll up = seek forward (+10s), scroll down = seek backward (-10s)
+        // - Tap/Click: single click toggles controls visibility
+        // - Double-tap/Double-click: left third rewinds 10s, right third fast-forwards 10s, center toggles play/pause
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .pointerInput(Unit) {
+                    awaitPointerEventScope {
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            when (event.type) {
+                                PointerEventType.Move -> {
+                                    engine.showControlsTemporarily()
+                                }
+                                PointerEventType.Scroll -> {
+                                    val delta = event.changes.firstOrNull()?.scrollDelta?.y ?: 0f
+                                    if (delta < -0.1f) {
+                                        engine.skipBy(10.0, showFlash = true)
+                                    } else if (delta > 0.1f) {
+                                        engine.skipBy(-10.0, showFlash = true)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                .pointerInput(Unit) {
+                    detectTapGestures(
+                        onTap = {
+                            if (showControls) {
+                                engine.setControlsVisible(false)
+                            } else {
+                                engine.showControlsTemporarily()
+                            }
+                        },
+                        onDoubleTap = { offset ->
+                            val width = size.width.toFloat().coerceAtLeast(1f)
+                            val relX = offset.x / width
+                            when {
+                                relX < 0.35f -> engine.skipBy(-10.0, showFlash = true)
+                                relX > 0.65f -> engine.skipBy(10.0, showFlash = true)
+                                else -> engine.togglePlayPause()
+                            }
+                        }
+                    )
+                }
+        )
+
+        // Buffering Indicator when HUD is hidden
+        if (isBuffering && !showControls) {
+            CircularProgressIndicator(
+                color = CineGold,
+                strokeWidth = 4.dp,
+                modifier = Modifier
+                    .size(56.dp)
+                    .align(Alignment.Center)
+            )
+        }
+
+        // Skip Flash HUD (-10s / +10s)
+        AnimatedVisibility(
+            visible = skipFlash != 0,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier.fillMaxSize()
+        ) {
+            Box(modifier = Modifier.fillMaxSize()) {
+                if (skipFlash < 0) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier
+                            .align(Alignment.CenterStart)
+                            .padding(start = 72.dp)
+                            .clip(CircleShape)
+                            .background(CineObsidian.copy(alpha = 0.8f))
+                            .border(1.dp, CineGold.copy(alpha = 0.45f), CircleShape)
+                            .padding(24.dp)
+                    ) {
+                        Icon(Icons.Default.FastRewind, contentDescription = null, tint = CineGold, modifier = Modifier.size(36.dp))
+                        Text("-10s", color = CineTextPrimary, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                    }
+                } else if (skipFlash > 0) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier
+                            .align(Alignment.CenterEnd)
+                            .padding(end = 72.dp)
+                            .clip(CircleShape)
+                            .background(CineObsidian.copy(alpha = 0.8f))
+                            .border(1.dp, CineGold.copy(alpha = 0.45f), CircleShape)
+                            .padding(24.dp)
+                    ) {
+                        Icon(Icons.Default.FastForward, contentDescription = null, tint = CineGold, modifier = Modifier.size(36.dp))
+                        Text("+10s", color = CineTextPrimary, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                    }
+                }
+            }
+        }
+
+        // Status Toast Banner (e.g. Zoom mode, Track switched, Resumed)
+        AnimatedVisibility(
+            visible = statusBanner != null,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = 32.dp)
+        ) {
+            statusBanner?.let { banner ->
+                Text(
+                    text = banner,
+                    color = CineTextPrimary,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(CineObsidian.copy(alpha = 0.86f))
+                        .border(1.dp, CineGold.copy(alpha = 0.5f), RoundedCornerShape(50))
+                        .padding(horizontal = 20.dp, vertical = 10.dp)
+                )
+            }
+        }
+
+        // Player Controls Overlay (Responsive for TV, Mobile Touch, and Mouse)
+        AnimatedVisibility(
+            visible = showControls && !showTrackPicker,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier.fillMaxSize()
+        ) {
+            BoxWithConstraints(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .pointerInput(Unit) {
+                        awaitPointerEventScope {
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                when (event.type) {
+                                    PointerEventType.Move -> {
+                                        engine.resetAutoHideTimerIfNeeded()
+                                    }
+                                    PointerEventType.Scroll -> {
+                                        val delta = event.changes.firstOrNull()?.scrollDelta?.y ?: 0f
+                                        if (delta < -0.1f) {
+                                            engine.skipBy(10.0, showFlash = true)
+                                        } else if (delta > 0.1f) {
+                                            engine.skipBy(-10.0, showFlash = true)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    .pointerInput(Unit) {
+                        detectTapGestures(
+                            onTap = {
+                                engine.setControlsVisible(false)
+                            },
+                            onDoubleTap = { offset ->
+                                val width = size.width.toFloat().coerceAtLeast(1f)
+                                val relX = offset.x / width
+                                when {
+                                    relX < 0.35f -> engine.skipBy(-10.0, showFlash = true)
+                                    relX > 0.65f -> engine.skipBy(10.0, showFlash = true)
+                                    else -> engine.togglePlayPause()
+                                }
+                            }
+                        )
+                    }
+            ) {
+                val isTV = !isMobile
+                val isCompact = maxWidth < 640.dp
+                val hPad = if (isTV) 48.dp else 16.dp
+                val vPad = if (isTV) 27.dp else 16.dp
+
+                // Top & bottom scrim gradients
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(130.dp)
+                        .align(Alignment.TopCenter)
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(Color.Black.copy(alpha = 0.82f), Color.Transparent)
+                            )
+                        )
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .fillMaxHeight(0.36f)
+                        .align(Alignment.BottomCenter)
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(
+                                    Color.Transparent,
+                                    Color.Black.copy(alpha = 0.60f),
+                                    Color.Black.copy(alpha = 0.94f)
+                                )
+                            )
+                        )
+                )
+
+                // Top Header Bar
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .align(Alignment.TopCenter)
+                        .then(if (isMobile) Modifier.statusBarsPadding().displayCutoutPadding() else Modifier)
+                        .padding(horizontal = hPad, vertical = vPad)
+                ) {
+                    CineTVIconButton(
+                        icon = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = "Back",
+                        size = if (isCompact) 40.dp else 46.dp,
+                        onClick = { onCloseWithError(null) }
+                    )
+
+                    Spacer(modifier = Modifier.width(if (isCompact) 12.dp else 18.dp))
+
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = title,
+                            color = CineTextPrimary,
+                            fontSize = if (isCompact) 16.sp else 20.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (!subtitle.isNullOrBlank()) {
+                            Text(
+                                text = subtitle,
+                                color = CineGold,
+                                fontSize = if (isCompact) 12.sp else 14.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+
+                    if (!isCompact) {
+                        CineTVButton(
+                            text = formatPlaybackSpeed(playbackSpeed),
+                            icon = Icons.Default.Speed,
+                            isPrimary = kotlin.math.abs(playbackSpeed - 1.0f) >= 0.05f,
+                            onClick = { engine.cyclePlaybackSpeed() }
+                        )
+
+                        Spacer(modifier = Modifier.width(12.dp))
+
+                        CineTVButton(
+                            text = if (isZoomedFill) "Zoom: Fill" else "Zoom: Fit",
+                            icon = Icons.Default.AspectRatio,
+                            isPrimary = isZoomedFill,
+                            onClick = { engine.toggleZoomFill() }
+                        )
+
+                        if (isMobile) {
+                            Spacer(modifier = Modifier.width(12.dp))
+                            CineTVIconButton(
+                                icon = Icons.Default.ScreenRotation,
+                                contentDescription = "Rotate Screen",
+                                isActive = isLandscapeLocked,
+                                onClick = {
+                                    isLandscapeLocked = !isLandscapeLocked
+                                    engine.showStatusBanner(if (isLandscapeLocked) "Landscape Locked" else "Auto Rotation")
+                                }
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.width(12.dp))
+
+                        CineTVButton(
+                            text = "Audio & Subs",
+                            icon = Icons.Default.ClosedCaption,
+                            isPrimary = hasSelectedSubtitle,
+                            onClick = { showTrackPicker = true },
+                            modifier = Modifier.focusRequester(audioSubsFocusRequester)
+                        )
+                    } else if (isMobile) {
+                        CineTVIconButton(
+                            icon = Icons.Default.ScreenRotation,
+                            contentDescription = "Rotate Screen",
+                            size = 40.dp,
+                            isActive = isLandscapeLocked,
+                            onClick = {
+                                isLandscapeLocked = !isLandscapeLocked
+                                engine.showStatusBanner(if (isLandscapeLocked) "Landscape Locked" else "Auto Rotation")
+                            }
+                        )
+                    }
+                }
+
+                // Center Transport Buttons
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(if (isCompact) 24.dp else 36.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.align(Alignment.Center)
+                ) {
+                    CineTVIconButton(
+                        icon = Icons.Default.Replay10,
+                        contentDescription = "Rewind 10 seconds",
+                        size = if (isCompact) 50.dp else 58.dp,
+                        onClick = { engine.skipBy(-10.0, showFlash = true) }
+                    )
+
+                    PlayPauseHeroButton(
+                        isPlaying = isPlaying,
+                        isBuffering = isBuffering,
+                        buttonSize = if (isCompact) 66.dp else 78.dp,
+                        focusRequester = playPauseFocusRequester,
+                        onClick = { engine.togglePlayPause() }
+                    )
+
+                    CineTVIconButton(
+                        icon = Icons.Default.Forward10,
+                        contentDescription = "Forward 10 seconds",
+                        size = if (isCompact) 50.dp else 58.dp,
+                        onClick = { engine.skipBy(10.0, showFlash = true) }
+                    )
+                }
+
+                // Bottom Action Strip (portrait compact) + Touch/D-Pad Seek Bar
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .align(Alignment.BottomCenter)
+                        .then(if (isMobile) Modifier.navigationBarsPadding().displayCutoutPadding() else Modifier)
+                        .padding(horizontal = hPad, vertical = vPad)
+                ) {
+                    if (isCompact) {
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            item {
+                                CineTVButton(
+                                    text = formatPlaybackSpeed(playbackSpeed),
+                                    icon = Icons.Default.Speed,
+                                    isPrimary = kotlin.math.abs(playbackSpeed - 1.0f) >= 0.05f,
+                                    onClick = { engine.cyclePlaybackSpeed() }
+                                )
+                            }
+                            item {
+                                CineTVButton(
+                                    text = if (isZoomedFill) "Fill" else "Fit",
+                                    icon = Icons.Default.AspectRatio,
+                                    isPrimary = isZoomedFill,
+                                    onClick = { engine.toggleZoomFill() }
+                                )
+                            }
+                            item {
+                                CineTVButton(
+                                    text = "Audio & Subs",
+                                    icon = Icons.Default.ClosedCaption,
+                                    isPrimary = hasSelectedSubtitle,
+                                    onClick = { showTrackPicker = true },
+                                    modifier = Modifier.focusRequester(audioSubsFocusRequester)
+                                )
+                            }
+                        }
+                    }
+
+                    TVSeekBarSection(
+                        currentTime = currentTime,
+                        duration = duration,
+                        isPlaying = isPlaying,
+                        isCompact = isCompact,
+                        onSeekDelta = { delta -> engine.skipBy(delta, showFlash = false) },
+                        onSeekToSeconds = { sec -> engine.seekToSeconds(sec, revealControls = true) },
+                        onUserInteraction = { engine.resetAutoHideTimerIfNeeded() },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+        }
+
+        // Skip Intro & Up Next Floating Action Prompts
+        Column(
+            horizontalAlignment = Alignment.End,
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(
+                    end = if (isMobile) 16.dp else 42.dp,
+                    bottom = if (showControls) (if (isMobile) 144.dp else 118.dp) else 32.dp
+                )
+        ) {
+            if (shouldShowSkipIntro) {
+                CineTVButton(
+                    text = "Skip Intro",
+                    icon = Icons.Default.SkipNext,
+                    isPrimary = true,
+                    onClick = { engine.skipIntro() }
+                )
+            }
+
+            if (nextEpCountdown != null && nextEpisodeLabel != null && !nextEpCancelled) {
+                UpNextTVCard(
+                    label = nextEpisodeLabel,
+                    countdown = nextEpCountdown ?: 0,
+                    playNowFocusRequester = upNextPlayFocusRequester,
+                    onPlayNow = { engine.triggerNextEpisodeNow() },
+                    onCancel = {
+                        engine.cancelNextEpisodeAutoPlay()
+                        if (!showControls) {
+                            runCatching { rootFocusRequester.requestFocus() }
+                        }
+                    }
+                )
+            }
+        }
+
+        // Audio Track & Subtitle Language Switcher Dialog (Side Sheet / Modal)
+        if (showTrackPicker) {
+            AudioSubtitleSwitcherDialog(
+                engine = engine,
+                onDismiss = {
+                    showTrackPicker = false
+                    engine.showControlsTemporarily()
+                    runCatching { audioSubsFocusRequester.requestFocus() }
+                }
+            )
+        }
+    }
+}
+
+@Composable
+private fun PlayPauseHeroButton(
+    isPlaying: Boolean,
+    isBuffering: Boolean,
+    buttonSize: Dp = 78.dp,
+    focusRequester: FocusRequester,
+    onClick: () -> Unit
+) {
+    var isFocused by remember { mutableStateOf(false) }
+    val borderColor by animateColorAsState(
+        targetValue = if (isFocused) Color.White else Color.Transparent,
+        animationSpec = tween(durationMillis = 180),
+        label = "heroPlayBorderColor"
+    )
+
+    CineInteractiveSurface(
+        onClick = onClick,
+        shape = CircleShape,
+        containerColor = CineGold,
+        focusedContainerColor = CineGold,
+        borderWidth = if (isFocused) 3.dp else 0.dp,
+        borderColor = borderColor,
+        glowColor = CineGold,
+        focusedScale = 1.05f,
+        focusedElevation = 24.dp,
+        isCircle = true,
+        onFocusStateChange = { isFocused = it },
+        modifier = Modifier
+            .size(buttonSize)
+            .focusRequester(focusRequester)
+    ) {
+        Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+            if (isBuffering) {
+                CircularProgressIndicator(color = CineObsidian, strokeWidth = 3.dp, modifier = Modifier.size(30.dp))
+            } else {
+                Icon(
+                    imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                    contentDescription = if (isPlaying) "Pause" else "Play",
+                    tint = CineObsidian,
+                    modifier = Modifier.size(buttonSize * 0.48f)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun TVSeekBarSection(
+    currentTime: Double,
+    duration: Double,
+    isPlaying: Boolean,
+    isCompact: Boolean,
+    onSeekDelta: (Double) -> Unit,
+    onSeekToSeconds: (Double) -> Unit,
+    onUserInteraction: () -> Unit = {},
+    modifier: Modifier = Modifier
+) {
+    var barFocused by remember { mutableStateOf(false) }
+    var isDragging by remember { mutableStateOf(false) }
+    var isHovered by remember { mutableStateOf(false) }
+    var dragFraction by remember { mutableFloatStateOf(0f) }
+    var barWidthPx by remember { mutableIntStateOf(1) }
+
+    val playbackFraction = if (duration > 0.0) (currentTime / duration).toFloat().coerceIn(0f, 1f) else 0f
+    val activeFraction = if (isDragging) dragFraction else playbackFraction
+    val shownTime = if (isDragging && duration > 0.0) dragFraction * duration else currentTime
+
+    val barHeight by animateDpAsState(
+        targetValue = if (barFocused || isDragging || isHovered) 10.dp else 6.dp,
+        animationSpec = tween(durationMillis = 180),
+        label = "seekBarHeight"
+    )
+    val thumbSize = if (barFocused || isDragging || isHovered) 16.dp else 10.dp
+    val thumbRadiusPx = with(LocalDensity.current) { (thumbSize / 2).toPx() }
+
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        modifier = modifier.fillMaxWidth()
+    ) {
+        Text(
+            text = formatMediaTime(shownTime),
+            color = CineTextPrimary,
+            fontFamily = FontFamily.Monospace,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = if (isCompact) 12.sp else 14.sp
+        )
+
+        Box(
+            contentAlignment = Alignment.CenterStart,
+            modifier = Modifier
+                .weight(1f)
+                .height(34.dp)
+                .onSizeChanged { barWidthPx = it.width.coerceAtLeast(1) }
+                .pointerInput(Unit) {
+                    awaitPointerEventScope {
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            when (event.type) {
+                                PointerEventType.Enter, PointerEventType.Move -> {
+                                    isHovered = true
+                                    onUserInteraction()
+                                }
+                                PointerEventType.Exit -> {
+                                    isHovered = false
+                                }
+                                PointerEventType.Scroll -> {
+                                    val delta = event.changes.firstOrNull()?.scrollDelta?.y ?: 0f
+                                    if (delta < -0.1f) {
+                                        onSeekDelta(5.0)
+                                    } else if (delta > 0.1f) {
+                                        onSeekDelta(-5.0)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                .pointerInput(duration) {
+                    if (duration <= 0.0) return@pointerInput
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        val width = size.width.toFloat().coerceAtLeast(1f)
+                        val frac = (down.position.x / width).coerceIn(0f, 1f)
+                        isDragging = true
+                        dragFraction = frac
+                        onSeekToSeconds(frac * duration)
+                        down.consume()
+
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            if (change.changedToUp()) {
+                                change.consume()
+                                val upFrac = (change.position.x / width).coerceIn(0f, 1f)
+                                dragFraction = upFrac
+                                onSeekToSeconds(upFrac * duration)
+                                isDragging = false
+                                break
+                            }
+                            if (change.isConsumed) break
+                            change.consume()
+                            val moveFrac = (change.position.x / width).coerceIn(0f, 1f)
+                            dragFraction = moveFrac
+                            onSeekToSeconds(moveFrac * duration)
+                        }
+                        isDragging = false
+                    }
+                }
+                .onPreviewKeyEvent { event ->
+                    if (event.type != KeyEventType.KeyDown || duration <= 0.0) return@onPreviewKeyEvent false
+                    when (event.nativeKeyEvent.keyCode) {
+                        AndroidKeyEvent.KEYCODE_DPAD_LEFT -> {
+                            onSeekDelta(-15.0)
+                            true
+                        }
+                        AndroidKeyEvent.KEYCODE_DPAD_RIGHT -> {
+                            onSeekDelta(15.0)
+                            true
+                        }
+                        else -> false
+                    }
+                }
+                .onFocusChanged { barFocused = it.isFocused }
+                .focusable()
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(barHeight)
+                    .tvFocusHighlight(
+                        isFocused = barFocused,
+                        shape = RoundedCornerShape(50),
+                        glowColor = CineGold,
+                        focusedScale = 1.015f,
+                        focusedElevation = 12.dp,
+                        restingElevation = 0.dp,
+                        isPill = true,
+                        pulseGlow = false
+                    )
+                    .clip(RoundedCornerShape(50))
+                    .background(Color.White.copy(alpha = 0.25f))
+                    .border(
+                        width = if (barFocused) 1.5.dp else 0.dp,
+                        color = if (barFocused) Color.White else Color.Transparent,
+                        shape = RoundedCornerShape(50)
+                    )
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .fillMaxWidth(activeFraction)
+                        .clip(RoundedCornerShape(50))
+                        .background(CineGold)
+                )
+            }
+
+            if (thumbSize > 0.dp && duration > 0.0) {
+                val xPx = (barWidthPx * activeFraction - thumbRadiusPx)
+                    .coerceIn(0f, (barWidthPx - thumbRadiusPx * 2f).coerceAtLeast(0f))
+                Box(
+                    modifier = Modifier
+                        .offset { IntOffset(xPx.roundToInt(), 0) }
+                        .size(thumbSize)
+                        .clip(CircleShape)
+                        .background(CineGold)
+                        .border(1.5.dp, Color.White, CircleShape)
+                )
+            }
+        }
+
+        Text(
+            text = if (duration > 0.0) formatMediaTime(duration) else if (isPlaying) "LIVE" else "--:--",
+            color = if (duration <= 0.0 && isPlaying) CineGold else CineTextSecondary,
+            fontFamily = FontFamily.Monospace,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = if (isCompact) 12.sp else 14.sp
+        )
+    }
+}
+
+@Composable
+private fun UpNextTVCard(
+    label: String,
+    countdown: Int,
+    playNowFocusRequester: FocusRequester,
+    onPlayNow: () -> Unit,
+    onCancel: () -> Unit
+) {
+    Column(
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+        modifier = Modifier
+            .widthIn(max = 320.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(CineCard.copy(alpha = 0.94f))
+            .border(1.dp, CineGold.copy(alpha = 0.55f), RoundedCornerShape(16.dp))
+            .pointerInput(Unit) { detectTapGestures { } }
+            .padding(16.dp)
+    ) {
+        Text(
+            text = "Up Next in ${countdown}s",
+            color = CineGold,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Bold
+        )
+        Text(
+            text = label,
+            color = CineTextPrimary,
+            fontSize = 15.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            CineTVButton(
+                text = "Play Now",
+                isPrimary = true,
+                onClick = onPlayNow,
+                modifier = Modifier.focusRequester(playNowFocusRequester)
+            )
+            CineTVButton(text = "Cancel", isPrimary = false, onClick = onCancel)
+        }
+    }
+}
+
+@Composable
+private fun AudioSubtitleSwitcherDialog(
+    engine: CineVaultExoEngine,
+    onDismiss: () -> Unit
+) {
+    val audioTracks by engine.audioTracks.collectAsState()
+    val subtitleTracks by engine.subtitleTracks.collectAsState()
+    val externalSubtitles by engine.externalSubtitles.collectAsState()
+    val hasSelectedSubtitle by engine.hasSelectedSubtitle.collectAsState()
+    val selectedExternalId by engine.selectedExternalSubtitleId.collectAsState()
+
+    var selectedTab by remember { mutableIntStateOf(0) } // 0 = Subtitles, 1 = Audio
+
+    fun displaySubLang(raw: String): String {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return "Unknown"
+        val resolved = Locale.forLanguageTag(trimmed.lowercase(Locale.US))
+            .getDisplayLanguage(Locale.ENGLISH)
+            .takeIf { it.isNotBlank() && !it.equals(trimmed, ignoreCase = true) }
+        return (resolved ?: trimmed).replaceFirstChar { it.titlecase(Locale.ENGLISH) }
+    }
+
+    val firstFocus = remember { FocusRequester() }
+    LaunchedEffect(Unit) {
+        runCatching { firstFocus.requestFocus() }
+    }
+
+    BackHandler {
+        onDismiss()
+    }
+
+    BoxWithConstraints(
+        contentAlignment = Alignment.CenterEnd,
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.72f))
+            .pointerInput(Unit) { detectTapGestures { onDismiss() } }
+    ) {
+        val isNarrow = maxWidth < 600.dp
+        Column(
+            modifier = Modifier
+                .widthIn(min = 320.dp, max = 440.dp)
+                .fillMaxHeight()
+                .background(CineObsidian)
+                .border(1.dp, CineBorder)
+                .pointerInput(Unit) { detectTapGestures { } }
+                .padding(if (isNarrow) 16.dp else 24.dp)
+        ) {
+            // Panel Header
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Translate,
+                        contentDescription = null,
+                        tint = CineGold,
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Text(
+                        text = "Tracks & Subtitles",
+                        color = CineTextPrimary,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                CineTVButton(
+                    text = "Done",
+                    isPrimary = true,
+                    onClick = onDismiss,
+                    modifier = Modifier.focusRequester(firstFocus)
+                )
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
+
+            // Subtitle vs Audio Tabs
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                CineChip(
+                    text = "Subtitles",
+                    isSelected = selectedTab == 0,
+                    onClick = { selectedTab = 0 }
+                )
+                CineChip(
+                    text = "Audio (${audioTracks.size})",
+                    isSelected = selectedTab == 1,
+                    onClick = { selectedTab = 1 }
+                )
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            // Scrollable List of Tracks
+            LazyColumn(
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+            ) {
+                if (selectedTab == 0) {
+                    // Option 1: Off (first option for subtitles)
+                    item(key = "sub_off", contentType = "subtitle_track") {
+                        TrackRowItem(
+                            title = "Off",
+                            subtitle = "Disable subtitles",
+                            isSelected = !hasSelectedSubtitle,
+                            onClick = { engine.selectSubtitleTrack(null) }
+                        )
+                    }
+
+                    if (subtitleTracks.isNotEmpty()) {
+                        item(key = "embedded_sub_header", contentType = "track_section_header") {
+                            Text(
+                                text = "EMBEDDED SUBTITLES",
+                                color = CineTextSecondary,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(top = 8.dp, bottom = 4.dp)
+                            )
+                        }
+                        items(subtitleTracks, key = { it.id }, contentType = { "subtitle_track" }) { track ->
+                            TrackRowItem(
+                                title = track.displayName,
+                                subtitle = track.detailBadge,
+                                isSelected = track.isSelected,
+                                onClick = { engine.selectSubtitleTrack(track) }
+                            )
+                        }
+                    }
+
+                    if (externalSubtitles.isNotEmpty()) {
+                        item(key = "addon_sub_header", contentType = "track_section_header") {
+                            Text(
+                                text = "STREMIO ADDON SUBTITLES",
+                                color = CineTextSecondary,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(top = 8.dp, bottom = 4.dp)
+                            )
+                        }
+                        itemsIndexed(
+                            items = externalSubtitles,
+                            key = { idx, sub -> "ext-$idx-${sub.id}" },
+                            contentType = { _, _ -> "external_subtitle_track" }
+                        ) { _, sub ->
+                            TrackRowItem(
+                                title = displaySubLang(sub.language),
+                                subtitle = "${sub.addonName} · External",
+                                isSelected = selectedExternalId == sub.id,
+                                isExternal = true,
+                                onClick = { engine.loadExternalSubtitle(sub) }
+                            )
+                        }
+                    }
+                } else {
+                    if (audioTracks.isEmpty()) {
+                        item(key = "default_audio_empty", contentType = "track_empty") {
+                            Box(
+                                contentAlignment = Alignment.CenterStart,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(CineCard)
+                                    .padding(16.dp)
+                            ) {
+                                Text("Default stream audio", color = CineTextSecondary, fontSize = 14.sp)
+                            }
+                        }
+                    } else {
+                        items(audioTracks, key = { it.id }, contentType = { "audio_track" }) { track ->
+                            TrackRowItem(
+                                title = track.displayName,
+                                subtitle = track.detailBadge,
+                                isSelected = track.isSelected,
+                                isSupported = track.isSupported,
+                                onClick = { engine.selectAudioTrack(track) }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TrackRowItem(
+    title: String,
+    subtitle: String?,
+    isSelected: Boolean,
+    isExternal: Boolean = false,
+    isSupported: Boolean = true,
+    onClick: () -> Unit
+) {
+    var isFocused by remember { mutableStateOf(false) }
+    val rowShape = RoundedCornerShape(12.dp)
+    val borderColor by animateColorAsState(
+        targetValue = when {
+            isFocused -> CineGold
+            isSelected -> CineGold.copy(alpha = 0.75f)
+            else -> CineBorder
+        },
+        animationSpec = tween(durationMillis = 180),
+        label = "trackRowBorderColor"
+    )
+    val borderWidth by animateDpAsState(
+        targetValue = if (isFocused) 2.5.dp else if (isSelected) 1.5.dp else 1.dp,
+        animationSpec = tween(durationMillis = 180),
+        label = "trackRowBorderWidth"
+    )
+
+    CineInteractiveSurface(
+        onClick = onClick,
+        shape = rowShape,
+        containerColor = if (isSelected) CineGold.copy(alpha = 0.14f) else CineCard,
+        focusedContainerColor = if (isSelected) CineGold.copy(alpha = 0.24f) else CineSurface,
+        borderWidth = borderWidth,
+        borderColor = borderColor,
+        glowColor = CineGold,
+        focusedScale = 1.02f,
+        focusedElevation = 10.dp,
+        cornerRadius = 12.dp,
+        pulseGlow = false,
+        onFocusStateChange = { isFocused = it },
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 12.dp)
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    color = when {
+                        isSelected -> CineGold
+                        !isSupported -> CineTextSecondary
+                        else -> CineTextPrimary
+                    },
+                    fontSize = 15.sp,
+                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (!subtitle.isNullOrBlank()) {
+                    Text(
+                        text = subtitle,
+                        color = if (!isSupported) Color(0xFFCF6679) else CineTextSecondary,
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            if (isSelected) {
+                Icon(
+                    imageVector = Icons.Default.CheckCircle,
+                    contentDescription = "Selected",
+                    tint = CineGold,
+                    modifier = Modifier.size(20.dp)
+                )
+            } else if (!isSupported) {
+                Icon(
+                    imageVector = Icons.Default.Warning,
+                    contentDescription = "Unsupported on this device",
+                    tint = Color(0xFFCF6679),
+                    modifier = Modifier.size(18.dp)
+                )
+            } else if (isExternal) {
+                Icon(
+                    imageVector = Icons.Default.Download,
+                    contentDescription = "External Subtitle",
+                    tint = CineTextSecondary,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+    }
+}

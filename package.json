@@ -1,0 +1,11 @@
+{
+  "name": "cinevault-android-tv",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "node preview.mjs",
+    "build": "node -e \"console.log('Native Kotlin Android TV project: build android/ with Android Studio, Gradle, or GitHub Actions.')\"",
+    "lint": "node --check preview.mjs"
+  }
+}
