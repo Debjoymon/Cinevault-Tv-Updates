@@ -148,6 +148,9 @@ fun WatchScreen(
                 (selectedLanguage == "All" || selectedLanguage in s.audioTags)
         }
     }
+    val resOptions = remember(availableResolutions) { listOf("All") + availableResolutions }
+    val langOptions = remember(availableLanguages) { listOf("All") + availableLanguages }
+    val downloadsById = remember(downloads) { downloads.associateBy { it.id } }
 
     val currentEpisodeName = episodes.firstOrNull { it.episodeNumber == selectedEpisode }?.name
         ?: if (selectedEpisode == target.episode) target.episodeTitle else null
@@ -515,10 +518,6 @@ fun WatchScreen(
                     }
                 }
                 else -> {
-                    val resOptions = remember(availableResolutions) { listOf("All") + availableResolutions }
-                    val langOptions = remember(availableLanguages) { listOf("All") + availableLanguages }
-                    val downloadsById = remember(downloads) { downloads.associateBy { it.id } }
-
                     if (availableResolutions.isNotEmpty()) {
                         item(key = "res_filters", contentType = "filter_row") {
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
