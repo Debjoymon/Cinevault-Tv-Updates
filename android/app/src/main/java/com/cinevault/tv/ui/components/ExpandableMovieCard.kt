@@ -802,7 +802,7 @@ private fun ExpandedCardInfoPanel(
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(5.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
-            itemVerticalAlignment = Alignment.CenterVertically
+            verticalAlignment = Alignment.CenterVertically
         ) {
             if (hasRating) {
                 Text(
@@ -833,9 +833,7 @@ private fun ExpandedCardInfoPanel(
         }
 
         // Up to 3 genres separated by dots
-        val genresText = remember(metadata.genres) {
-            metadata.genres.take(3).joinToString(" • ")
-        }
+        val genresText = metadata.genres.take(3).joinToString(" • ")
         if (genresText.isNotBlank()) {
             Text(
                 text = genresText,
