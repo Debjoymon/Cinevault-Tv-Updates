@@ -2,6 +2,18 @@ name: Build Android TV APK (Native Kotlin + Jetpack Compose TV + Media3 ExoPlaye
 
 on:
   workflow_dispatch:
+    inputs:
+      enable_extra_audio_decoders:
+        description: "Also enable dca (DTS) and truehd decoders in FFmpeg"
+        required: false
+        default: false
+        type: boolean
+
+env:
+  MEDIA3_VERSION: "1.5.1"
+  FFMPEG_BRANCH: "release/6.0"
+  NDK_VERSION: "26.1.10909125"
+  CMAKE_VERSION: "3.22.1"
 
 jobs:
   build-android-tv:
@@ -20,6 +32,27 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.11.1"
+
+      - name: Restore cached Media3 FFmpeg decoder AAR
+        id: ffmpeg-cache
+        uses: actions/cache@v4
+        with:
+          path: android/app/libs/lib-decoder-ffmpeg-release.aar
+          key: ffmpeg-aar-${{ runner.os }}-media3-${{ env.MEDIA3_VERSION }}-ffmpeg-${{ env.FFMPEG_BRANCH }}-ndk-${{ env.NDK_VERSION }}-extra-${{ inputs.enable_extra_audio_decoders == true }}-${{ hashFiles('scripts/build-ffmpeg-decoder.sh') }}
+
+      - name: Install Android NDK & build Media3 FFmpeg decoder AAR
+        if: steps.ffmpeg-cache.outputs.cache-hit != 'true'
+        env:
+          ENABLE_EXTRA_AUDIO_DECODERS: ${{ inputs.enable_extra_audio_decoders == true }}
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -name sdkmanager -type f 2>/dev/null | sort -V | tail -n 1 || true)"
+          test -n "$SDKMANAGER"
+          (yes || true) | "$SDKMANAGER" --sdk_root="$SDK_ROOT" "ndk;${NDK_VERSION}" "cmake;${CMAKE_VERSION}" >/dev/null || true
+          test -d "$SDK_ROOT/ndk/${NDK_VERSION}"
+          test -d "$SDK_ROOT/cmake/${CMAKE_VERSION}"
+          command -v make >/dev/null || (sudo apt-get update && sudo apt-get install -y make)
+          bash scripts/build-ffmpeg-decoder.sh
 
       - name: Prepare Release Signing Keystore
         env:
@@ -57,13 +90,23 @@ jobs:
           fi
 
       - name: Build Signed & Minified Android TV Release APK
-        run: gradle -p android assembleRelease --no-daemon
+        run: gradle -p android assembleRelease --no-daemon -PrequireFfmpegDecoder=true
 
       - name: Verify Signed Release APK
         run: |
           APK_PATH="android/app/build/outputs/apk/release/app-release.apk"
           test -f "$APK_PATH"
           ls -lh "$APK_PATH"
+          python3 - "$APK_PATH" <<'PY'
+          import sys, zipfile
+          with zipfile.ZipFile(sys.argv[1]) as zf:
+              names = set(zf.namelist())
+          for expected in ("lib/arm64-v8a/libffmpegJNI.so", "lib/armeabi-v7a/libffmpegJNI.so"):
+              assert expected in names, f"Missing {expected} in APK"
+          for unexpected in ("lib/x86/libffmpegJNI.so", "lib/x86_64/libffmpegJNI.so"):
+              assert unexpected not in names, f"Unexpected {unexpected} in APK"
+          print("Verified FFmpeg JNI libraries in APK (arm64-v8a, armeabi-v7a).")
+          PY
           APKSIGNER="$(find "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools" -name apksigner 2>/dev/null | sort -V | tail -n 1 || true)"
           if [ -n "$APKSIGNER" ]; then
             "$APKSIGNER" verify --verbose "$APK_PATH"

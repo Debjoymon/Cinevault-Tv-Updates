@@ -90,6 +90,8 @@ class TMDBService(context: Context) {
 
     private val movieDetailCache = LruCache<Int, MovieDetailBundle>(60)
     private val tvDetailCache = LruCache<Int, TVDetailBundle>(60)
+    private val recommendationsCache = LruCache<String, List<MediaItem>>(60)
+    private val runtimeLabelCache = LruCache<String, String>(120)
 
     fun currentCachedHomeFeed(): HomeFeed? =
         if (cachedHomeFeedKey == effectiveKey) cachedHomeFeed else null
@@ -97,6 +99,23 @@ class TMDBService(context: Context) {
     fun cachedMovieDetail(id: Int): MovieDetailBundle? = movieDetailCache.get(id)
 
     fun cachedTVDetail(id: Int): TVDetailBundle? = tvDetailCache.get(id)
+
+    fun cachedRecommendations(id: Int, mediaType: MediaType): List<MediaItem>? {
+        val type = if (mediaType == MediaType.TV) "tv" else "movie"
+        return recommendationsCache.get("$type:$id")
+    }
+
+    fun cachedRuntimeOrSeasons(id: Int, mediaType: MediaType): String? {
+        if (mediaType == MediaType.TV) {
+            tvDetailCache.get(id)?.detail?.numberOfSeasons?.takeIf { it > 0 }?.let { count ->
+                return if (count == 1) "1 Season" else "$count Seasons"
+            }
+            return runtimeLabelCache.get("tv:$id")?.takeIf { it.isNotEmpty() }
+        }
+        movieDetailCache.get(id)?.detail?.formattedRuntime?.takeIf { it.isNotEmpty() }?.let { return it }
+        cachedHeroDetail(id)?.formattedRuntime?.takeIf { it.isNotEmpty() }?.let { return it }
+        return runtimeLabelCache.get("movie:$id")?.takeIf { it.isNotEmpty() }
+    }
 
     fun cachedHeroDetail(id: Int): MovieDetail? =
         currentCachedHomeFeed()?.heroes?.firstOrNull { it.id == id }
@@ -108,6 +127,8 @@ class TMDBService(context: Context) {
         cachedHomeFeedKey = null
         movieDetailCache.evictAll()
         tvDetailCache.evictAll()
+        recommendationsCache.evictAll()
+        runtimeLabelCache.evictAll()
         _userApiKey.value = trimmed
     }
 
@@ -142,7 +163,10 @@ class TMDBService(context: Context) {
     )
 
     @Serializable
-    private data class TMDBReleaseDateEntry(val certification: String? = null)
+    private data class TMDBReleaseDateEntry(
+        val certification: String? = null,
+        val descriptors: List<String>? = null
+    )
 
     @Serializable
     private data class TMDBCountryRelease(
@@ -156,11 +180,33 @@ class TMDBService(context: Context) {
     @Serializable
     private data class TMDBContentRatingEntry(
         @SerialName("iso_3166_1") val iso31661: String,
-        val rating: String = ""
+        val rating: String = "",
+        val descriptors: List<String>? = null
     )
 
     @Serializable
     private data class TMDBContentRatingsBlock(val results: List<TMDBContentRatingEntry>? = null)
+
+    @Serializable
+    private data class TMDBKeyword(val name: String = "")
+
+    @Serializable
+    private data class TMDBKeywordsBlock(
+        val keywords: List<TMDBKeyword>? = null,
+        val results: List<TMDBKeyword>? = null
+    ) {
+        val names: List<String>
+            get() = (keywords ?: results).orEmpty()
+                .map { it.name.trim() }
+                .filter { it.isNotEmpty() }
+                .distinct()
+    }
+
+    @Serializable
+    private data class RuntimePayload(
+        val runtime: Int? = null,
+        @SerialName("number_of_seasons") val numberOfSeasons: Int? = null
+    )
 
     @Serializable
     private data class HeroMoviePayload(
@@ -210,7 +256,8 @@ class TMDBService(context: Context) {
         val recommendations: PagedMedia? = null,
         val similar: PagedMedia? = null,
         val images: TMDBImagesBlock? = null,
-        @SerialName("release_dates") val releaseDates: TMDBReleaseDatesBlock? = null
+        @SerialName("release_dates") val releaseDates: TMDBReleaseDatesBlock? = null,
+        val keywords: TMDBKeywordsBlock? = null
     )
 
     @Serializable
@@ -234,7 +281,8 @@ class TMDBService(context: Context) {
         val recommendations: PagedMedia? = null,
         val similar: PagedMedia? = null,
         val images: TMDBImagesBlock? = null,
-        @SerialName("content_ratings") val contentRatings: TMDBContentRatingsBlock? = null
+        @SerialName("content_ratings") val contentRatings: TMDBContentRatingsBlock? = null,
+        val keywords: TMDBKeywordsBlock? = null
     )
 
     @Serializable
@@ -446,7 +494,7 @@ class TMDBService(context: Context) {
         val payload = tmdbGet<MovieAppendPayload>(
             endpoint = "/movie/$id",
             params = mapOf(
-                "append_to_response" to "videos,credits,recommendations,similar,external_ids,images,release_dates",
+                "append_to_response" to "videos,credits,external_ids,images,release_dates,keywords",
                 "include_image_language" to "en,null"
             )
         )
@@ -467,20 +515,21 @@ class TMDBService(context: Context) {
             imdbId = payload.imdbId,
             externalIds = payload.externalIds,
             logoPath = selectBestLogoPath(payload.images?.logos),
-            certification = selectMovieCertification(payload.releaseDates?.results)
+            certification = selectMovieCertification(payload.releaseDates?.results),
+            keywords = payload.keywords?.names.orEmpty(),
+            contentWarnings = selectMovieContentWarnings(payload.releaseDates?.results)
         )
-        val videoList = payload.videos?.results.orEmpty()
-        val trailer = selectBestTrailer(videoList)
-
-        val combined = (payload.recommendations?.results.orEmpty()) + (payload.similar?.results.orEmpty())
-        val uniqueRecs = combined.distinctBy { it.id }.filter { it.id != id }.take(15)
+        val trailer = selectBestTrailer(payload.videos?.results.orEmpty())
         val bundle = MovieDetailBundle(
             detail = detail,
             cast = payload.credits?.cast.orEmpty(),
             trailer = trailer,
-            recommendations = tagMediaType(uniqueRecs, "movie")
+            recommendations = recommendationsCache.get("movie:$id").orEmpty()
         )
         movieDetailCache.put(id, bundle)
+        if (detail.formattedRuntime.isNotEmpty()) {
+            runtimeLabelCache.put("movie:$id", detail.formattedRuntime)
+        }
         return bundle
     }
 
@@ -489,7 +538,7 @@ class TMDBService(context: Context) {
         val payload = tmdbGet<TVAppendPayload>(
             endpoint = "/tv/$id",
             params = mapOf(
-                "append_to_response" to "videos,credits,recommendations,similar,external_ids,images,content_ratings",
+                "append_to_response" to "videos,credits,external_ids,images,content_ratings,keywords",
                 "include_image_language" to "en,null"
             )
         )
@@ -509,21 +558,59 @@ class TMDBService(context: Context) {
             seasons = payload.seasons,
             externalIds = payload.externalIds,
             logoPath = selectBestLogoPath(payload.images?.logos),
-            certification = selectTVCertification(payload.contentRatings?.results)
+            certification = selectTVCertification(payload.contentRatings?.results),
+            keywords = payload.keywords?.names.orEmpty(),
+            contentWarnings = selectTVContentWarnings(payload.contentRatings?.results)
         )
-        val videoList = payload.videos?.results.orEmpty()
-        val trailer = selectBestTrailer(videoList)
-
-        val combined = (payload.recommendations?.results.orEmpty()) + (payload.similar?.results.orEmpty())
-        val uniqueRecs = combined.distinctBy { it.id }.filter { it.id != id }.take(15)
+        val trailer = selectBestTrailer(payload.videos?.results.orEmpty())
         val bundle = TVDetailBundle(
             detail = detail,
             cast = payload.credits?.cast.orEmpty(),
             trailer = trailer,
-            recommendations = tagMediaType(uniqueRecs, "tv")
+            recommendations = recommendationsCache.get("tv:$id").orEmpty()
         )
         tvDetailCache.put(id, bundle)
+        detail.numberOfSeasons?.takeIf { it > 0 }?.let { count ->
+            runtimeLabelCache.put("tv:$id", if (count == 1) "1 Season" else "$count Seasons")
+        }
         return bundle
+    }
+
+    suspend fun fetchRecommendations(id: Int, mediaType: MediaType): List<MediaItem> {
+        if (mediaType == MediaType.PERSON || id <= 0 || !hasKey) return emptyList()
+        val type = if (mediaType == MediaType.TV) "tv" else "movie"
+        val cacheKey = "$type:$id"
+        recommendationsCache.get(cacheKey)?.let { return it }
+        val primary = runCatching { tmdbGet<PagedMedia>("/$type/$id/recommendations").results }.getOrDefault(emptyList())
+        val combined = if (primary.size >= 10) {
+            primary
+        } else {
+            val similar = runCatching { tmdbGet<PagedMedia>("/$type/$id/similar").results }.getOrDefault(emptyList())
+            primary + similar
+        }
+        val unique = tagMediaType(combined.distinctBy { it.id }.filter { it.id != id }.take(16), type)
+        recommendationsCache.put(cacheKey, unique)
+        return unique
+    }
+
+    suspend fun fetchRuntimeOrSeasons(id: Int, mediaType: MediaType): String? {
+        if (mediaType == MediaType.PERSON || id <= 0 || !hasKey) return null
+        val type = if (mediaType == MediaType.TV) "tv" else "movie"
+        val cacheKey = "$type:$id"
+        cachedRuntimeOrSeasons(id, mediaType)?.let { return it }
+        if (runtimeLabelCache.get(cacheKey) == "") return null
+        val payload = runCatching { tmdbGet<RuntimePayload>("/$type/$id") }.getOrNull() ?: return null
+        val label = if (mediaType == MediaType.TV) {
+            payload.numberOfSeasons?.takeIf { it > 0 }?.let { if (it == 1) "1 Season" else "$it Seasons" }
+        } else {
+            payload.runtime?.takeIf { it > 0 }?.let { r ->
+                val h = r / 60
+                val m = r % 60
+                if (h > 0) "${h}h ${m}m" else "${m}m"
+            }
+        }
+        runtimeLabelCache.put(cacheKey, label ?: "")
+        return label
     }
 
     suspend fun fetchVideos(tmdbId: Int, mediaType: MediaType): List<VideoItem> {
@@ -721,5 +808,41 @@ class TMDBService(context: Context) {
         val us = results.firstOrNull { it.iso31661 == "US" }?.rating?.trim()
         if (!us.isNullOrEmpty()) return us
         return results.map { it.rating.trim() }.firstOrNull { it.isNotEmpty() }
+    }
+
+    private fun selectMovieContentWarnings(results: List<TMDBCountryRelease>?): List<String> {
+        if (results.isNullOrEmpty()) return emptyList()
+        val us = results.firstOrNull { it.iso31661 == "US" }
+            ?.releaseDates.orEmpty()
+            .flatMap { it.descriptors.orEmpty() }
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+        if (us.isNotEmpty()) return us.take(4)
+        return results.asSequence()
+            .flatMap { it.releaseDates.asSequence() }
+            .flatMap { it.descriptors.orEmpty().asSequence() }
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+            .take(4)
+            .toList()
+    }
+
+    private fun selectTVContentWarnings(results: List<TMDBContentRatingEntry>?): List<String> {
+        if (results.isNullOrEmpty()) return emptyList()
+        val us = results.firstOrNull { it.iso31661 == "US" }
+            ?.descriptors.orEmpty()
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+        if (us.isNotEmpty()) return us.take(4)
+        return results.asSequence()
+            .flatMap { it.descriptors.orEmpty().asSequence() }
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+            .take(4)
+            .toList()
     }
 }

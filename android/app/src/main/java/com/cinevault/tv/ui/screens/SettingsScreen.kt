@@ -1,9 +1,12 @@
 package com.cinevault.tv.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,22 +16,27 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Audiotrack
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Extension
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.Refresh
@@ -56,10 +64,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontFamily
@@ -77,6 +88,8 @@ import com.cinevault.tv.CineVaultApplication
 import com.cinevault.tv.network.AddonService
 import com.cinevault.tv.network.CompanionSetupServer
 import com.cinevault.tv.network.SetupAddonInfo
+import com.cinevault.tv.player.AudioDecoderMode
+import com.cinevault.tv.player.isFfmpegExtensionAvailable
 import com.cinevault.tv.ui.components.CineChip
 import com.cinevault.tv.ui.components.CineTVButton
 import com.cinevault.tv.ui.components.CineTVIconButton
@@ -103,6 +116,7 @@ fun SettingsScreen() {
     val tmdb = app.tmdbService
     val store = app.libraryStore
     val layoutStore = app.layoutModeStore
+    val audioStore = app.audioSettingsStore
     val scope = rememberCoroutineScope()
     val focusManager = LocalFocusManager.current
     val clipboard = LocalClipboardManager.current
@@ -114,8 +128,12 @@ fun SettingsScreen() {
     val activeLayoutMode by layoutStore.activeMode.collectAsState()
     val rememberChoice by layoutStore.rememberChoice.collectAsState()
     val autoplayPreviews by layoutStore.autoplayPreviews.collectAsState()
+    val audioDecoderMode by audioStore.decoderMode.collectAsState()
+    val passthroughEnabled by audioStore.passthroughEnabled.collectAsState()
+    val ffmpegAvailable = remember { isFfmpegExtensionAvailable() }
     val savedApiKey by tmdb.userApiKey.collectAsState()
     val addons by store.addons.collectAsState()
+    var showLicencesDialog by remember { mutableStateOf(false) }
 
     var keyInput by remember { mutableStateOf(savedApiKey) }
     var showKey by remember { mutableStateOf(false) }
@@ -188,13 +206,14 @@ fun SettingsScreen() {
         }
     }
 
-    LazyColumn(
-        contentPadding = PaddingValues(horizontal = hPad, vertical = if (isMobile) 18.dp else 28.dp),
-        verticalArrangement = Arrangement.spacedBy(if (isMobile) 16.dp else 22.dp),
-        modifier = Modifier
-            .fillMaxSize()
-            .background(CineObsidian)
-    ) {
+    Box(modifier = Modifier.fillMaxSize()) {
+        LazyColumn(
+            contentPadding = PaddingValues(horizontal = hPad, vertical = if (isMobile) 18.dp else 28.dp),
+            verticalArrangement = Arrangement.spacedBy(if (isMobile) 16.dp else 22.dp),
+            modifier = Modifier
+                .fillMaxSize()
+                .background(CineObsidian)
+        ) {
         item {
             Text(
                 text = "Settings",
@@ -334,6 +353,117 @@ fun SettingsScreen() {
                     Switch(
                         checked = autoplayPreviews,
                         onCheckedChange = { enabled -> layoutStore.setAutoplayPreviews(enabled) },
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = CineObsidian,
+                            checkedTrackColor = CineGold
+                        )
+                    )
+                }
+            }
+        }
+
+        // Audio Playback Card
+        item {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(CineCard)
+                    .border(1.dp, CineBorder, RoundedCornerShape(16.dp))
+                    .padding(cardPad)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Icon(Icons.Default.Audiotrack, contentDescription = null, tint = CineGold)
+                    Text("Audio Playback", color = CineTextPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                }
+
+                Text(
+                    text = "Audio decoder",
+                    color = CineTextPrimary,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    AudioDecoderMode.entries.forEach { mode ->
+                        CineChip(
+                            text = mode.label,
+                            isSelected = audioDecoderMode == mode,
+                            onClick = { audioStore.setDecoderMode(mode) }
+                        )
+                    }
+                }
+
+                Text(
+                    text = audioDecoderMode.description,
+                    color = CineTextSecondary,
+                    fontSize = 13.sp
+                )
+
+                Text(
+                    text = if (ffmpegAvailable) {
+                        "FFmpeg decoder extension is included in this build."
+                    } else {
+                        "FFmpeg decoder extension is not bundled in this build."
+                    },
+                    color = if (ffmpegAvailable) Color(0xFF81C784) else CineTextSecondary,
+                    fontSize = 12.sp
+                )
+
+                var passthroughSwitchFocused by remember { mutableStateOf(false) }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .tvFocusHighlight(
+                            isFocused = passthroughSwitchFocused,
+                            shape = RoundedCornerShape(12.dp),
+                            glowColor = CineGold,
+                            focusedScale = 1.02f,
+                            focusedElevation = 12.dp,
+                            restingElevation = 0.dp,
+                            cornerRadius = 12.dp
+                        )
+                        .background(CineSurface, RoundedCornerShape(12.dp))
+                        .border(
+                            width = if (passthroughSwitchFocused) 2.5.dp else 0.dp,
+                            color = if (passthroughSwitchFocused) Color.White else Color.Transparent,
+                            shape = RoundedCornerShape(12.dp)
+                        )
+                        .onFocusChanged { passthroughSwitchFocused = it.hasFocus }
+                        .clickable { audioStore.setPassthroughEnabled(!passthroughEnabled) }
+                        .defaultMinSize(minHeight = if (isMobile) 64.dp else 72.dp)
+                        .padding(horizontal = 16.dp, vertical = 14.dp)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .wrapContentHeight()
+                    ) {
+                        Text(
+                            text = "Passthrough",
+                            color = CineTextPrimary,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = if (passthroughEnabled) {
+                                "Sends compressed audio (such as AC-3 and E-AC-3) directly over HDMI when supported by your TV or receiver"
+                            } else {
+                                "Off — decodes audio to PCM on the device for TV speakers or compatibility"
+                            },
+                            color = CineTextSecondary,
+                            fontSize = 14.sp
+                        )
+                    }
+                    Switch(
+                        checked = passthroughEnabled,
+                        onCheckedChange = { enabled -> audioStore.setPassthroughEnabled(enabled) },
                         colors = SwitchDefaults.colors(
                             checkedThumbColor = CineObsidian,
                             checkedTrackColor = CineGold
@@ -892,6 +1022,39 @@ fun SettingsScreen() {
                 EngineSpecRow("Offline Cache", "Media3 DownloadManager + SimpleCache", isMobile)
             }
         }
+
+        // Open source licences Card
+        item {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(CineCard)
+                    .border(1.dp, CineBorder, RoundedCornerShape(16.dp))
+                    .padding(cardPad)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Icon(Icons.Default.Info, contentDescription = null, tint = CineGold)
+                    Text("Open source licences", color = CineTextPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                }
+                Text(
+                    text = "Attribution and licence notices for FFmpeg (LGPLv2.1), AndroidX Media3 (Apache 2.0), and other open-source components used by this app.",
+                    color = CineTextSecondary,
+                    fontSize = 13.sp
+                )
+                CineTVButton(
+                    text = "Open source licences",
+                    icon = Icons.Default.Info,
+                    onClick = { showLicencesDialog = true }
+                )
+            }
+        }
+        }
+
+        if (showLicencesDialog) {
+            OpenSourceLicencesDialog(onDismiss = { showLicencesDialog = false })
+        }
     }
 }
 
@@ -1001,5 +1164,150 @@ private fun EngineSpecRow(title: String, value: String, isMobile: Boolean = fals
                 .weight(if (isMobile) 0.62f else 0.68f)
                 .wrapContentHeight()
         )
+    }
+}
+
+private data class OpenSourceLicenceEntry(
+    val name: String,
+    val licence: String,
+    val notice: String
+)
+
+private val OPEN_SOURCE_LICENCES = listOf(
+    OpenSourceLicenceEntry(
+        name = "FFmpeg",
+        licence = "GNU Lesser General Public License v2.1 (LGPLv2.1)",
+        notice = "This software uses code of FFmpeg (https://ffmpeg.org) licensed under the LGPLv2.1 and its source can be downloaded at https://ffmpeg.org/download.html (branch release/6.0). " +
+            "FFmpeg is compiled without GPL or nonfree components (--disable-gpl --disable-nonfree), enabling only the configured audio decoders (ac3 and eac3 by default, and optionally dca and truehd). " +
+            "Under LGPLv2.1, FFmpeg is linked into the Media3 decoder_ffmpeg native library (libffmpegJNI.so) using the Apache-2.0 JNI wrapper; you may rebuild and relink against a modified compatible version of FFmpeg using the project's scripts/build-ffmpeg-decoder.sh and the AndroidX Media3 decoder_ffmpeg source."
+    ),
+    OpenSourceLicenceEntry(
+        name = "AndroidX Media3 (ExoPlayer & decoder_ffmpeg)",
+        licence = "Apache License 2.0",
+        notice = "Copyright The Android Open Source Project. Licensed under the Apache License, Version 2.0 (https://www.apache.org/licenses/LICENSE-2.0)."
+    ),
+    OpenSourceLicenceEntry(
+        name = "AndroidX Jetpack, Compose & Compose for TV",
+        licence = "Apache License 2.0",
+        notice = "Copyright The Android Open Source Project. Licensed under the Apache License, Version 2.0."
+    ),
+    OpenSourceLicenceEntry(
+        name = "Kotlin, Kotlinx Coroutines & Kotlinx Serialization",
+        licence = "Apache License 2.0",
+        notice = "Copyright JetBrains s.r.o. and Kotlin Programming Language contributors. Licensed under the Apache License, Version 2.0."
+    ),
+    OpenSourceLicenceEntry(
+        name = "OkHttp",
+        licence = "Apache License 2.0",
+        notice = "Copyright Square, Inc. Licensed under the Apache License, Version 2.0."
+    ),
+    OpenSourceLicenceEntry(
+        name = "Coil",
+        licence = "Apache License 2.0",
+        notice = "Copyright Coil Contributors. Licensed under the Apache License, Version 2.0."
+    ),
+    OpenSourceLicenceEntry(
+        name = "ZXing",
+        licence = "Apache License 2.0",
+        notice = "Copyright ZXing authors. Licensed under the Apache License, Version 2.0."
+    ),
+    OpenSourceLicenceEntry(
+        name = "android-youtube-player",
+        licence = "MIT License",
+        notice = "Copyright Pierfrancesco Soffritti. Licensed under the MIT License."
+    )
+)
+
+@Composable
+private fun OpenSourceLicencesDialog(onDismiss: () -> Unit) {
+    val closeFocus = remember { FocusRequester() }
+    LaunchedEffect(Unit) {
+        runCatching { closeFocus.requestFocus() }
+    }
+    BackHandler { onDismiss() }
+
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.80f))
+            .pointerInput(Unit) { detectTapGestures { onDismiss() } }
+            .padding(24.dp)
+    ) {
+        Column(
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+            modifier = Modifier
+                .widthIn(min = 320.dp, max = 760.dp)
+                .fillMaxHeight(0.86f)
+                .clip(RoundedCornerShape(18.dp))
+                .background(CineObsidian)
+                .border(1.dp, CineBorder, RoundedCornerShape(18.dp))
+                .pointerInput(Unit) { detectTapGestures { } }
+                .padding(24.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = "Open source licences",
+                    color = CineTextPrimary,
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                CineTVButton(
+                    text = "Close",
+                    isPrimary = true,
+                    onClick = onDismiss,
+                    modifier = Modifier.focusRequester(closeFocus)
+                )
+            }
+
+            LazyColumn(
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+            ) {
+                items(OPEN_SOURCE_LICENCES, key = { it.name }) { entry ->
+                    var focused by remember { mutableStateOf(false) }
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(CineCard)
+                            .border(
+                                width = if (focused) 1.5.dp else 1.dp,
+                                color = if (focused) CineGold else CineBorder,
+                                shape = RoundedCornerShape(12.dp)
+                            )
+                            .onFocusChanged { focused = it.isFocused }
+                            .focusable()
+                            .padding(14.dp)
+                    ) {
+                        Text(
+                            text = entry.name,
+                            color = CineTextPrimary,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = entry.licence,
+                            color = CineGold,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = entry.notice,
+                            color = CineTextSecondary,
+                            fontSize = 12.sp,
+                            lineHeight = 17.sp
+                        )
+                    }
+                }
+            }
+        }
     }
 }

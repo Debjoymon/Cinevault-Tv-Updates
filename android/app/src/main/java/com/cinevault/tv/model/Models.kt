@@ -142,7 +142,9 @@ data class MovieDetail(
     @SerialName("external_ids") val externalIds: ExternalIDs? = null,
     @SerialName("logo_path") val logoPath: String? = null,
     val certification: String? = null,
-    @SerialName("textless_poster_path") val textlessPosterPath: String? = null
+    @SerialName("textless_poster_path") val textlessPosterPath: String? = null,
+    val keywords: List<String> = emptyList(),
+    val contentWarnings: List<String> = emptyList()
 ) {
     val resolvedImdbId: String?
         get() = imdbId?.takeIf { it.isNotBlank() } ?: externalIds?.imdbId?.takeIf { it.isNotBlank() }
@@ -193,7 +195,9 @@ data class ShowDetail(
     val seasons: List<SeasonInfo>? = null,
     @SerialName("external_ids") val externalIds: ExternalIDs? = null,
     @SerialName("logo_path") val logoPath: String? = null,
-    val certification: String? = null
+    val certification: String? = null,
+    val keywords: List<String> = emptyList(),
+    val contentWarnings: List<String> = emptyList()
 ) {
     val resolvedImdbId: String?
         get() = externalIds?.imdbId?.takeIf { it.isNotBlank() }

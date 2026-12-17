@@ -9,6 +9,7 @@ import com.cinevault.tv.data.LibraryStore
 import com.cinevault.tv.data.WatchNextManager
 import com.cinevault.tv.network.NetworkMonitor
 import com.cinevault.tv.network.TMDBService
+import com.cinevault.tv.player.AudioSettingsStore
 import com.cinevault.tv.player.OfflineDownloadManager
 import com.cinevault.tv.ui.theme.LayoutModeStore
 
@@ -25,6 +26,8 @@ class CineVaultApplication : Application(), ImageLoaderFactory {
         private set
     lateinit var layoutModeStore: LayoutModeStore
         private set
+    lateinit var audioSettingsStore: AudioSettingsStore
+        private set
 
     override fun onCreate() {
         super.onCreate()
@@ -35,6 +38,7 @@ class CineVaultApplication : Application(), ImageLoaderFactory {
         libraryStore = LibraryStore(this, watchNextManager)
         downloadManager = OfflineDownloadManager(this)
         layoutModeStore = LayoutModeStore(this)
+        audioSettingsStore = AudioSettingsStore(this)
     }
 
     override fun newImageLoader(): ImageLoader = ImageLoader.Builder(this)

@@ -154,6 +154,7 @@ fun ExpandableMovieCard(
     onToggleLike: (MediaItem) -> Unit,
     onDismissItem: (MediaItem) -> Unit,
     modifier: Modifier = Modifier,
+    allowExpand: Boolean = true,
     focusRequester: FocusRequester? = null,
     onFocused: (() -> Unit)? = null,
     cardWidth: Dp = 148.dp,
@@ -182,9 +183,9 @@ fun ExpandableMovieCard(
 
     val isExpanded = activeExpandedCardKey == cardKey
 
-    // Immediate collapse if fast scrolling starts
-    LaunchedEffect(isScrolling, isExpanded) {
-        if (isScrolling && isExpanded) {
+    // Immediate collapse if fast scrolling starts or host route becomes inactive
+    LaunchedEffect(isScrolling, allowExpand, isExpanded) {
+        if ((isScrolling || !allowExpand) && isExpanded) {
             collapseJob?.cancel()
             playerHolder.stopAndDetach(cardKey)
             isExpandSettled = false
@@ -206,8 +207,8 @@ fun ExpandableMovieCard(
 
     // 700 ms trigger timer: cancel cleanly if focus or hover leaves before completion
     val hoverOrFocusActive = isCardHovered || (!isMobile && isBaseFocused)
-    LaunchedEffect(cardKey, hoverOrFocusActive, isScrolling) {
-        if (isScrolling || !hoverOrFocusActive) {
+    LaunchedEffect(cardKey, hoverOrFocusActive, isScrolling, allowExpand) {
+        if (!allowExpand || isScrolling || !hoverOrFocusActive) {
             return@LaunchedEffect
         }
         if (activeExpandedCardKey == cardKey) {
@@ -215,7 +216,7 @@ fun ExpandableMovieCard(
         }
         val trigger = if (isCardHovered) ExpandTrigger.HOVER else ExpandTrigger.DPAD
         delay(700L)
-        if (!isScrolling && (isCardHovered || (!isMobile && isBaseFocused))) {
+        if (allowExpand && !isScrolling && (isCardHovered || (!isMobile && isBaseFocused))) {
             collapseJob?.cancel()
             expandTrigger = trigger
             isClosing = false
@@ -323,7 +324,7 @@ fun ExpandableMovieCard(
             Modifier.sharedElement(
                 rememberSharedContentState(key = "poster-${item.id}"),
                 animatedVisibilityScope = animatedVisibilityScope,
-                boundsTransform = { _, _ -> tween(durationMillis = 350, easing = FastOutSlowInEasing) }
+                boundsTransform = { _, _ -> tween(durationMillis = 300, easing = FastOutSlowInEasing) }
             )
         }
     } else {
@@ -335,7 +336,7 @@ fun ExpandableMovieCard(
             Modifier.sharedElement(
                 rememberSharedContentState(key = "title-${item.id}"),
                 animatedVisibilityScope = animatedVisibilityScope,
-                boundsTransform = { _, _ -> tween(durationMillis = 350, easing = FastOutSlowInEasing) }
+                boundsTransform = { _, _ -> tween(durationMillis = 300, easing = FastOutSlowInEasing) }
             )
         }
     } else {
@@ -475,7 +476,7 @@ fun ExpandableMovieCard(
                             onOpenDetail(item, cardKey)
                         },
                         onLongClick = {
-                            if (!isScrolling) {
+                            if (allowExpand && !isScrolling) {
                                 collapseJob?.cancel()
                                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                 expandTrigger = ExpandTrigger.LONG_PRESS

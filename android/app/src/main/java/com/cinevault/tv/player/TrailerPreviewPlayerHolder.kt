@@ -61,6 +61,8 @@ class TrailerPreviewPlayerHolder(context: Context) {
     private var currentYouTubeKey: String? = null
     private var currentMuted = true
     private var currentActiveCardKey: String? = null
+    private var currentSource: TrailerSource? = null
+    private var isPaused = false
     private var isReleased = false
 
     private val _isVideoReady = MutableStateFlow(false)
@@ -83,7 +85,17 @@ class TrailerPreviewPlayerHolder(context: Context) {
 
     fun play(cardKey: String, source: TrailerSource, muted: Boolean) {
         if (isReleased) return
+        if (currentActiveCardKey == cardKey && currentSource == source && !_hasError.value) {
+            if (isPaused) {
+                resume(cardKey, muted)
+            } else {
+                setMuted(muted)
+            }
+            return
+        }
         currentActiveCardKey = cardKey
+        currentSource = source
+        isPaused = false
         _activeCardKey.value = cardKey
         currentMuted = muted
         _hasError.value = false
@@ -149,7 +161,7 @@ class TrailerPreviewPlayerHolder(context: Context) {
                         activeYouTubePlayer = youTubePlayer
                         applyYouTubeMuteState(youTubePlayer, currentMuted)
                         val queued = pendingYouTubeKey
-                        if (queued != null && currentActiveCardKey != null) {
+                        if (queued != null && currentActiveCardKey != null && !isPaused) {
                             currentYouTubeKey = queued
                             pendingYouTubeKey = null
                             youTubePlayer.loadVideo(queued, 0f)
@@ -292,15 +304,70 @@ class TrailerPreviewPlayerHolder(context: Context) {
         if (muted) player.mute() else player.unMute()
     }
 
-    fun pauseForLifecycle() {
+    fun pause(cardKey: String) {
+        if (isReleased || currentActiveCardKey != cardKey || isPaused) return
+        isPaused = true
         exoPlayer?.pause()
         activeYouTubePlayer?.pause()
         abandonAudioFocus()
     }
 
+    fun resume(cardKey: String, muted: Boolean = currentMuted) {
+        if (isReleased || currentActiveCardKey != cardKey) return
+        isPaused = false
+        currentMuted = muted
+        syncAudioFocus(muted)
+        when (val source = currentSource) {
+            is TrailerSource.DirectStream -> {
+                exoPlayer?.apply {
+                    volume = if (muted) 0f else 1f
+                    playWhenReady = true
+                    play()
+                }
+            }
+            is TrailerSource.YouTube -> {
+                val yt = activeYouTubePlayer
+                if (yt != null) {
+                    applyYouTubeMuteState(yt, muted)
+                    val queued = pendingYouTubeKey
+                    if (queued != null) {
+                        currentYouTubeKey = queued
+                        pendingYouTubeKey = null
+                        yt.loadVideo(queued, 0f)
+                    } else if (currentYouTubeKey == source.videoKey) {
+                        yt.play()
+                    } else {
+                        currentYouTubeKey = source.videoKey
+                        yt.loadVideo(source.videoKey, 0f)
+                    }
+                } else {
+                    pendingYouTubeKey = source.videoKey
+                }
+            }
+            null -> Unit
+        }
+    }
+
+    fun pauseForLifecycle(cardKey: String? = null) {
+        if (cardKey != null && currentActiveCardKey != cardKey) return
+        isPaused = true
+        exoPlayer?.pause()
+        activeYouTubePlayer?.pause()
+        abandonAudioFocus()
+    }
+
+    fun stopAndDetachIf(predicate: (String) -> Boolean) {
+        val active = currentActiveCardKey ?: return
+        if (predicate(active)) {
+            stopAndDetach(active)
+        }
+    }
+
     fun stopAndDetach(cardKey: String? = null) {
         if (cardKey != null && currentActiveCardKey != cardKey) return
         currentActiveCardKey = null
+        currentSource = null
+        isPaused = false
         _activeCardKey.value = null
         pendingYouTubeKey = null
         _isVideoReady.value = false

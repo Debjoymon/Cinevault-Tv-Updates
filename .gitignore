@@ -7,3 +7,6 @@ local.properties
 *.log
 *.keystore
 *.jks
+.ffmpeg-build/
+android/app/libs/lib-decoder-ffmpeg-release.aar
+

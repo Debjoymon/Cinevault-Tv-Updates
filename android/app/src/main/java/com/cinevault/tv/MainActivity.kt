@@ -8,6 +8,7 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionLayout
@@ -18,11 +19,17 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -36,6 +43,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bookmark
@@ -51,9 +59,10 @@ import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -61,8 +70,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -74,6 +87,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import com.cinevault.tv.model.MediaItem
 import com.cinevault.tv.model.WatchTarget
+import com.cinevault.tv.player.TrailerPreviewPlayerHolder
 import com.cinevault.tv.ui.components.CineInteractiveSurface
 import com.cinevault.tv.ui.screens.DetailScreen
 import com.cinevault.tv.ui.screens.HomeScreen
@@ -93,7 +107,11 @@ import com.cinevault.tv.ui.theme.CineSurface
 import com.cinevault.tv.ui.theme.CineTextPrimary
 import com.cinevault.tv.ui.theme.CineTextSecondary
 import com.cinevault.tv.ui.theme.CineVaultTVTheme
+import com.cinevault.tv.ui.theme.LayoutModeStore
 import com.cinevault.tv.ui.theme.LocalAppLayoutMode
+import java.util.concurrent.atomic.AtomicLong
+
+private val detailNavCounter = AtomicLong(0L)
 
 enum class TopTab(val label: String, val icon: ImageVector) {
     HOME("Home", Icons.Default.Home),
@@ -104,7 +122,11 @@ enum class TopTab(val label: String, val icon: ImageVector) {
 
 sealed interface TVRoute {
     data object Root : TVRoute
-    data class Detail(val item: MediaItem) : TVRoute
+    data class Detail(
+        val item: MediaItem,
+        val sourceCardKey: String? = null,
+        val navId: Long = 0L
+    ) : TVRoute
     data class Watch(val target: WatchTarget) : TVRoute
     data class Person(val personId: Int) : TVRoute
     data class SeeAll(val title: String, val items: List<MediaItem>) : TVRoute
@@ -158,6 +180,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+@OptIn(ExperimentalComposeUiApi::class, ExperimentalSharedTransitionApi::class)
 @Composable
 fun CineVaultTVRoot(
     pendingWatchId: String? = null,
@@ -213,20 +236,65 @@ fun CineVaultTVRoot(
         return
     }
 
-    androidx.activity.compose.BackHandler(enabled = backStack.size > 1) {
-        if (backStack.size > 1) {
-            backStack.removeAt(backStack.lastIndex)
+    val isTvDevice = remember(context) { LayoutModeStore.isTelevisionDevice(context) }
+    val showCloseOnDetail = !isTvDevice || chosenMode == AppLayoutMode.MOBILE
+    val sharedTrailerPlayerHolder = remember(context.applicationContext) {
+        TrailerPreviewPlayerHolder(context.applicationContext)
+    }
+    val activeSharedCardKey = remember { mutableStateOf<String?>(null) }
+    val saveableStateHolder = rememberSaveableStateHolder()
+
+    DisposableEffect(sharedTrailerPlayerHolder) {
+        onDispose {
+            sharedTrailerPlayerHolder.release()
         }
+    }
+
+    LaunchedEffect(currentRoute) {
+        if (currentRoute is TVRoute.Watch) {
+            sharedTrailerPlayerHolder.stopAndDetach()
+        }
+    }
+
+    fun routeStateKeyFor(route: TVRoute): String = when (route) {
+        is TVRoute.Root -> "root"
+        is TVRoute.Detail -> "detail_${route.navId}_${route.item.resolvedMediaType.rawValue}_${route.item.id}"
+        is TVRoute.Watch -> "watch_${route.target.id}"
+        is TVRoute.Person -> "person_${route.personId}"
+        is TVRoute.SeeAll -> "seeall_${route.title}"
     }
 
     fun navigate(route: TVRoute) {
         backStack.add(route)
     }
 
+    fun openDetail(item: MediaItem) {
+        backStack.add(
+            TVRoute.Detail(
+                item = item,
+                sourceCardKey = activeSharedCardKey.value,
+                navId = detailNavCounter.incrementAndGet()
+            )
+        )
+    }
+
     fun popBack() {
         if (backStack.size > 1) {
-            backStack.removeAt(backStack.lastIndex)
+            val popped = backStack.removeAt(backStack.lastIndex)
+            if (popped is TVRoute.Detail) {
+                activeSharedCardKey.value = popped.sourceCardKey
+            } else {
+                val top = backStack.lastOrNull()
+                if (top is TVRoute.Detail) {
+                    activeSharedCardKey.value = top.sourceCardKey
+                }
+            }
+            saveableStateHolder.removeState(routeStateKeyFor(popped))
         }
+    }
+
+    androidx.activity.compose.BackHandler(enabled = backStack.size > 1) {
+        popBack()
     }
 
     CompositionLocalProvider(LocalAppLayoutMode provides chosenMode) {
@@ -262,57 +330,33 @@ fun CineVaultTVRoot(
                 }
             }
 
-            val activeSharedCardKey = remember { mutableStateOf<String?>(null) }
-            val saveableStateHolder = rememberSaveableStateHolder()
-
-            @OptIn(ExperimentalSharedTransitionApi::class)
-            SharedTransitionLayout(modifier = Modifier.fillMaxSize()) {
-                AnimatedContent(
-                    targetState = currentRoute,
-                    transitionSpec = {
-                        fadeIn(
-                            animationSpec = tween(300, easing = FastOutSlowInEasing)
-                        ) togetherWith fadeOut(
-                            animationSpec = tween(200, easing = FastOutSlowInEasing)
-                        )
-                    },
-                    label = "tvRouteNavTransition"
-                ) { route ->
-                    val routeStateKey = when (route) {
-                        is TVRoute.Root -> "root"
-                        is TVRoute.Detail -> "detail_${route.item.resolvedMediaType.rawValue}_${route.item.id}"
-                        is TVRoute.Watch -> "watch_${route.target.id}"
-                        is TVRoute.Person -> "person_${route.personId}"
-                        is TVRoute.SeeAll -> "seeall_${route.title}"
-                    }
-                    CompositionLocalProvider(
-                        LocalSharedTransitionScope provides this@SharedTransitionLayout,
-                        LocalAnimatedVisibilityScope provides this@AnimatedContent,
-                        LocalActiveSharedCardKey provides activeSharedCardKey
-                    ) {
-                        saveableStateHolder.SaveableStateProvider(routeStateKey) {
-                            when (route) {
-                            is TVRoute.Root -> {
-                                @Composable
-                                fun ActiveTabContent() {
-                                    when (activeTab) {
-                                        TopTab.HOME -> HomeScreen(
-                                            onOpenDetail = { navigate(TVRoute.Detail(it)) },
-                                            onOpenWatch = { navigate(TVRoute.Watch(it)) },
-                                            onOpenSeeAll = { title, items -> navigate(TVRoute.SeeAll(title, items)) },
-                                            onOpenSettings = { activeTab = TopTab.SETTINGS },
-                                            onAccentChanged = { accentColor = it }
-                                        )
-                                        TopTab.SEARCH -> SearchScreen(
-                                            onOpenDetail = { navigate(TVRoute.Detail(it)) },
-                                            onOpenPerson = { navigate(TVRoute.Person(it)) }
-                                        )
-                                        TopTab.LIBRARY -> LibraryScreen(
-                                            onOpenDetail = { navigate(TVRoute.Detail(it)) }
-                                        )
-                                        TopTab.SETTINGS -> SettingsScreen()
-                                    }
+            @Composable
+            fun RouteContent(route: TVRoute, isRouteActive: Boolean) {
+                saveableStateHolder.SaveableStateProvider(routeStateKeyFor(route)) {
+                    when (route) {
+                        is TVRoute.Root -> {
+                            @Composable
+                            fun ActiveTabContent() {
+                                when (activeTab) {
+                                    TopTab.HOME -> HomeScreen(
+                                        onOpenDetail = ::openDetail,
+                                        onOpenWatch = { navigate(TVRoute.Watch(it)) },
+                                        onOpenSeeAll = { title, items -> navigate(TVRoute.SeeAll(title, items)) },
+                                        onOpenSettings = { activeTab = TopTab.SETTINGS },
+                                        onAccentChanged = { accentColor = it },
+                                        sharedTrailerPlayerHolder = sharedTrailerPlayerHolder,
+                                        isRouteActive = isRouteActive
+                                    )
+                                    TopTab.SEARCH -> SearchScreen(
+                                        onOpenDetail = ::openDetail,
+                                        onOpenPerson = { navigate(TVRoute.Person(it)) }
+                                    )
+                                    TopTab.LIBRARY -> LibraryScreen(
+                                        onOpenDetail = ::openDetail
+                                    )
+                                    TopTab.SETTINGS -> SettingsScreen()
                                 }
+                            }
 
                                 if (chosenMode == AppLayoutMode.MOBILE) {
                                     Column(modifier = Modifier.fillMaxSize()) {
@@ -456,30 +500,210 @@ fun CineVaultTVRoot(
                                 }
                             }
 
-                            is TVRoute.Detail -> DetailScreen(
-                                item = route.item,
-                                onBack = ::popBack,
-                                onOpenDetail = { navigate(TVRoute.Detail(it)) },
-                                onOpenWatch = { navigate(TVRoute.Watch(it)) },
-                                onOpenPerson = { navigate(TVRoute.Person(it)) }
-                            )
+                        is TVRoute.Detail -> DetailScreen(
+                            item = route.item,
+                            onBack = ::popBack,
+                            onOpenDetail = ::openDetail,
+                            onOpenWatch = { navigate(TVRoute.Watch(it)) },
+                            onOpenPerson = { navigate(TVRoute.Person(it)) },
+                            sharedTrailerPlayerHolder = sharedTrailerPlayerHolder,
+                            isOverlayPanel = false,
+                            showCloseButton = showCloseOnDetail,
+                            isRouteActive = isRouteActive
+                        )
 
-                            is TVRoute.Watch -> WatchScreen(
-                                target = route.target,
-                                onBack = ::popBack
-                            )
+                        is TVRoute.Watch -> WatchScreen(
+                            target = route.target,
+                            onBack = ::popBack
+                        )
 
-                            is TVRoute.Person -> PersonScreen(
-                                personId = route.personId,
-                                onBack = ::popBack,
-                                onOpenDetail = { navigate(TVRoute.Detail(it)) }
-                            )
+                        is TVRoute.Person -> PersonScreen(
+                            personId = route.personId,
+                            onBack = ::popBack,
+                            onOpenDetail = ::openDetail
+                        )
 
-                                is TVRoute.SeeAll -> SeeAllScreen(
-                                    title = route.title,
-                                    items = route.items,
-                                    onBack = ::popBack,
-                                    onOpenDetail = { navigate(TVRoute.Detail(it)) }
+                        is TVRoute.SeeAll -> SeeAllScreen(
+                            title = route.title,
+                            items = route.items,
+                            onBack = ::popBack,
+                            onOpenDetail = ::openDetail
+                        )
+                    }
+                }
+            }
+
+            BoxWithConstraints(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+            ) {
+                val useDetailModal = !isTvDevice && maxWidth >= 600.dp
+
+                if (useDetailModal) {
+                    val baseRoute = backStack.lastOrNull { it !is TVRoute.Detail } ?: TVRoute.Root
+                    val overlayDetailRoute = currentRoute as? TVRoute.Detail
+
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .focusProperties {
+                                    enter = {
+                                        if (overlayDetailRoute != null) FocusRequester.Cancel
+                                        else FocusRequester.Default
+                                    }
+                                }
+                                .focusGroup()
+                        ) {
+                            AnimatedContent(
+                                targetState = baseRoute,
+                                contentKey = ::routeStateKeyFor,
+                                transitionSpec = {
+                                    fadeIn(tween(260, easing = FastOutSlowInEasing)) togetherWith
+                                        fadeOut(tween(180, easing = FastOutSlowInEasing))
+                                },
+                                label = "modalBaseRouteTransition"
+                            ) { route ->
+                                CompositionLocalProvider(
+                                    LocalSharedTransitionScope provides null,
+                                    LocalAnimatedVisibilityScope provides this@AnimatedContent,
+                                    LocalActiveSharedCardKey provides activeSharedCardKey
+                                ) {
+                                    RouteContent(
+                                        route = route,
+                                        isRouteActive = overlayDetailRoute == null && route == currentRoute
+                                    )
+                                }
+                            }
+                        }
+
+                        AnimatedVisibility(
+                            visible = overlayDetailRoute != null,
+                            enter = fadeIn(tween(240, easing = FastOutSlowInEasing)),
+                            exit = fadeOut(tween(180, easing = FastOutSlowInEasing)),
+                            modifier = Modifier.fillMaxSize()
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(Color.Black.copy(alpha = 0.74f))
+                                    .focusProperties { canFocus = false }
+                                    .clickable(
+                                        interactionSource = remember { MutableInteractionSource() },
+                                        indication = null,
+                                        onClick = ::popBack
+                                    )
+                            )
+                        }
+
+                        AnimatedContent(
+                            targetState = overlayDetailRoute,
+                            contentKey = { it?.let(::routeStateKeyFor) ?: "detail_overlay_empty" },
+                            transitionSpec = {
+                                if (targetState != null) {
+                                    (fadeIn(tween(300, easing = FastOutSlowInEasing)) +
+                                        scaleIn(
+                                            initialScale = 0.94f,
+                                            animationSpec = tween(300, easing = FastOutSlowInEasing)
+                                        )) togetherWith
+                                        (fadeOut(tween(200, easing = FastOutSlowInEasing)) +
+                                            scaleOut(
+                                                targetScale = 0.96f,
+                                                animationSpec = tween(200, easing = FastOutSlowInEasing)
+                                            ))
+                                } else {
+                                    fadeIn(tween(120)) togetherWith
+                                        (fadeOut(tween(200, easing = FastOutSlowInEasing)) +
+                                            scaleOut(
+                                                targetScale = 0.95f,
+                                                animationSpec = tween(200, easing = FastOutSlowInEasing)
+                                            ))
+                                }
+                            },
+                            modifier = Modifier.fillMaxSize(),
+                            label = "detailModalTransition"
+                        ) { detailRoute ->
+                            if (detailRoute != null) {
+                                val panelShape = RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp)
+                                Box(
+                                    contentAlignment = Alignment.TopCenter,
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(start = 24.dp, end = 24.dp, top = 24.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth(0.92f)
+                                            .widthIn(max = 880.dp)
+                                            .fillMaxHeight()
+                                            .shadow(28.dp, panelShape, clip = false)
+                                            .clip(panelShape)
+                                            .background(CineObsidian, panelShape)
+                                            .focusProperties { canFocus = false }
+                                            .clickable(
+                                                interactionSource = remember { MutableInteractionSource() },
+                                                indication = null,
+                                                onClick = {}
+                                            )
+                                    ) {
+                                        CompositionLocalProvider(
+                                            LocalSharedTransitionScope provides null,
+                                            LocalAnimatedVisibilityScope provides this@AnimatedContent,
+                                            LocalActiveSharedCardKey provides activeSharedCardKey
+                                        ) {
+                                            saveableStateHolder.SaveableStateProvider(routeStateKeyFor(detailRoute)) {
+                                                DetailScreen(
+                                                    item = detailRoute.item,
+                                                    onBack = ::popBack,
+                                                    onOpenDetail = ::openDetail,
+                                                    onOpenWatch = { navigate(TVRoute.Watch(it)) },
+                                                    onOpenPerson = { navigate(TVRoute.Person(it)) },
+                                                    sharedTrailerPlayerHolder = sharedTrailerPlayerHolder,
+                                                    isOverlayPanel = true,
+                                                    showCloseButton = true,
+                                                    isRouteActive = currentRoute == detailRoute
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    SharedTransitionLayout(modifier = Modifier.fillMaxSize()) {
+                        AnimatedContent(
+                            targetState = currentRoute,
+                            contentKey = ::routeStateKeyFor,
+                            transitionSpec = {
+                                val involvesDetail = targetState is TVRoute.Detail || initialState is TVRoute.Detail
+                                if (involvesDetail) {
+                                    (fadeIn(tween(300, easing = FastOutSlowInEasing)) +
+                                        scaleIn(
+                                            initialScale = 0.94f,
+                                            animationSpec = tween(300, easing = FastOutSlowInEasing)
+                                        )) togetherWith
+                                        (fadeOut(tween(220, easing = FastOutSlowInEasing)) +
+                                            scaleOut(
+                                                targetScale = 0.97f,
+                                                animationSpec = tween(220, easing = FastOutSlowInEasing)
+                                            ))
+                                } else {
+                                    fadeIn(tween(300, easing = FastOutSlowInEasing)) togetherWith
+                                        fadeOut(tween(200, easing = FastOutSlowInEasing))
+                                }
+                            },
+                            label = "tvRouteNavTransition"
+                        ) { route ->
+                            CompositionLocalProvider(
+                                LocalSharedTransitionScope provides this@SharedTransitionLayout,
+                                LocalAnimatedVisibilityScope provides this@AnimatedContent,
+                                LocalActiveSharedCardKey provides activeSharedCardKey
+                            ) {
+                                RouteContent(
+                                    route = route,
+                                    isRouteActive = route == currentRoute
                                 )
                             }
                         }

@@ -20,6 +20,10 @@ android {
         vectorDrawables {
             useSupportLibrary = true
         }
+
+        ndk {
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+        }
     }
 
     val releaseStorePath = providers.environmentVariable("ANDROID_KEYSTORE_PATH").orNull
@@ -122,6 +126,25 @@ dependencies {
     implementation("androidx.media3:media3-session:$media3Version")
     implementation("androidx.media3:media3-datasource-okhttp:$media3Version")
     implementation("androidx.media3:media3-database:$media3Version")
+    implementation("androidx.media3:media3-decoder:$media3Version")
+
+    val ffmpegDecoderAar = file("libs/lib-decoder-ffmpeg-release.aar")
+    val requireFfmpegDecoder = providers.gradleProperty("requireFfmpegDecoder")
+        .map { it.equals("true", ignoreCase = true) }
+        .orElse(false)
+        .get()
+    if (ffmpegDecoderAar.exists()) {
+        implementation(files(ffmpegDecoderAar))
+    } else if (requireFfmpegDecoder) {
+        throw org.gradle.api.GradleException(
+            "Missing ${ffmpegDecoderAar.path}. Run `bash scripts/build-ffmpeg-decoder.sh` first."
+        )
+    } else {
+        logger.warn(
+            "WARNING: ${ffmpegDecoderAar.path} not found; building without the Media3 FFmpeg decoder extension. " +
+                "Run `bash scripts/build-ffmpeg-decoder.sh` to bundle E-AC-3/AC-3 software decoding."
+        )
+    }
 
     // Networking & Serialization
     implementation("com.squareup.okhttp3:okhttp:4.12.0")

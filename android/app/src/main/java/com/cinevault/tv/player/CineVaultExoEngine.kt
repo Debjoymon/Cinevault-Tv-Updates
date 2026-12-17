@@ -14,10 +14,17 @@ import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DecoderCounters
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
+import androidx.media3.exoplayer.ExoPlaybackException
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.analytics.AnalyticsListener
+import androidx.media3.exoplayer.audio.AudioCapabilities
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.session.MediaSession
 import com.cinevault.tv.model.SubtitleTrackItem
 import kotlinx.coroutines.CoroutineScope
@@ -48,6 +55,13 @@ data class ExoTrackOption(
     val isSupported: Boolean = true
 )
 
+data class AudioPlaybackError(
+    val message: String,
+    val detail: String,
+    val failedTrackLabel: String? = null,
+    val isAudioTrackError: Boolean = false
+)
+
 @OptIn(UnstableApi::class)
 class CineVaultExoEngine(
     context: Context,
@@ -60,13 +74,22 @@ class CineVaultExoEngine(
     initialExternalSubtitles: List<SubtitleTrackItem>,
     private val onSaveProgress: ((Double, Double) -> Unit)?,
     private val onPlayNextEpisode: (() -> Unit)?,
-    private val onError: ((String) -> Unit)?
+    private val onError: ((String) -> Unit)?,
+    val audioDecoderMode: AudioDecoderMode = AudioDecoderMode.AUTO,
+    val audioPassthroughEnabled: Boolean = true,
+    initialStartPositionMs: Long? = null,
+    initialPlayWhenReady: Boolean = true,
+    initialPlaybackSpeed: Float = 1.0f,
+    initialSelectedExternalSubtitle: SubtitleTrackItem? = null
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val prefs = context.getSharedPreferences("cinevault_player_prefs", Context.MODE_PRIVATE)
 
     private var currentStreamUrl: String = streamUrl
-    private var attachedExternalSubtitle: SubtitleTrackItem? = null
+    private var attachedExternalSubtitle: SubtitleTrackItem? = initialSelectedExternalSubtitle
+    private val requestedStartPositionMs: Long = initialStartPositionMs?.coerceAtLeast(0L) ?: 0L
+    private var preservedPositionMs: Long = requestedStartPositionMs
+    private var wasPlayingBeforeAudioError: Boolean = initialPlayWhenReady
 
     val exoPlayer: ExoPlayer
     private val mediaSession: MediaSession
@@ -77,7 +100,13 @@ class CineVaultExoEngine(
     private val _isBuffering = MutableStateFlow(true)
     val isBuffering: StateFlow<Boolean> = _isBuffering.asStateFlow()
 
-    private val _currentTimeSeconds = MutableStateFlow(resumeTimeSeconds?.takeIf { it > 1.0 } ?: 0.0)
+    private val _currentTimeSeconds = MutableStateFlow(
+        if (initialStartPositionMs != null) {
+            requestedStartPositionMs / 1000.0
+        } else {
+            resumeTimeSeconds?.takeIf { it > 1.0 } ?: 0.0
+        }
+    )
     val currentTimeSeconds: StateFlow<Double> = _currentTimeSeconds.asStateFlow()
 
     private val _durationSeconds = MutableStateFlow(0.0)
@@ -89,7 +118,7 @@ class CineVaultExoEngine(
     private val _isZoomedFill = MutableStateFlow(false)
     val isZoomedFill: StateFlow<Boolean> = _isZoomedFill.asStateFlow()
 
-    private val _playbackSpeed = MutableStateFlow(1.0f)
+    private val _playbackSpeed = MutableStateFlow(initialPlaybackSpeed)
     val playbackSpeed: StateFlow<Float> = _playbackSpeed.asStateFlow()
 
     private val _skipFlashDirection = MutableStateFlow(0)
@@ -113,16 +142,26 @@ class CineVaultExoEngine(
     private val _subtitleTracks = MutableStateFlow<List<ExoTrackOption>>(emptyList())
     val subtitleTracks: StateFlow<List<ExoTrackOption>> = _subtitleTracks.asStateFlow()
 
-    private val _hasSelectedSubtitle = MutableStateFlow(false)
+    private val _hasSelectedSubtitle = MutableStateFlow(initialSelectedExternalSubtitle != null)
     val hasSelectedSubtitle: StateFlow<Boolean> = _hasSelectedSubtitle.asStateFlow()
 
     private val _externalSubtitles = MutableStateFlow(initialExternalSubtitles)
     val externalSubtitles: StateFlow<List<SubtitleTrackItem>> = _externalSubtitles.asStateFlow()
 
-    private val _selectedExternalSubtitleId = MutableStateFlow<String?>(null)
+    private val _selectedExternalSubtitleId = MutableStateFlow<String?>(initialSelectedExternalSubtitle?.id)
     val selectedExternalSubtitleId: StateFlow<String?> = _selectedExternalSubtitleId.asStateFlow()
 
-    private var didSeekInitialResume = false
+    private val _isSoftwareAudioDecoder = MutableStateFlow(false)
+    val isSoftwareAudioDecoder: StateFlow<Boolean> = _isSoftwareAudioDecoder.asStateFlow()
+
+    private val _isFfmpegAudioDecoder = MutableStateFlow(false)
+    val isFfmpegAudioDecoder: StateFlow<Boolean> = _isFfmpegAudioDecoder.asStateFlow()
+
+    private val _audioPlaybackError = MutableStateFlow<AudioPlaybackError?>(null)
+    val audioPlaybackError: StateFlow<AudioPlaybackError?> = _audioPlaybackError.asStateFlow()
+
+    private var activeAudioDecoderName: String? = null
+    private var didSeekInitialResume = initialStartPositionMs != null
     private var introDismissed = false
     private var lastSavedProgressTime = -100.0
     private var isReleased = false
@@ -137,9 +176,40 @@ class CineVaultExoEngine(
     private var lastTextGroups: List<Tracks.Group> = emptyList()
 
     init {
-        val renderersFactory = DefaultRenderersFactory(context)
-            .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER)
+        val renderersFactory = object : DefaultRenderersFactory(context) {
+            override fun buildAudioSink(
+                context: Context,
+                enableFloatOutput: Boolean,
+                enableAudioTrackPlaybackParams: Boolean
+            ): AudioSink? {
+                if (audioPassthroughEnabled) {
+                    return super.buildAudioSink(context, enableFloatOutput, enableAudioTrackPlaybackParams)
+                }
+                // Omit Context so AudioCapabilitiesReceiver does not override the PCM-only capability set.
+                @Suppress("DEPRECATION")
+                return DefaultAudioSink.Builder()
+                    .setAudioCapabilities(AudioCapabilities.DEFAULT_AUDIO_CAPABILITIES)
+                    .setEnableFloatOutput(enableFloatOutput)
+                    .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                    .build()
+            }
+        }
+            .setExtensionRendererMode(audioDecoderMode.toExtensionRendererMode())
             .setEnableDecoderFallback(true)
+
+        val trackSelector = DefaultTrackSelector(context).apply {
+            setParameters(
+                buildUponParameters()
+                    .setPreferredAudioMimeTypes(
+                        MimeTypes.AUDIO_E_AC3_JOC,
+                        MimeTypes.AUDIO_E_AC3,
+                        MimeTypes.AUDIO_AC3,
+                        MimeTypes.AUDIO_AAC
+                    )
+                    .setConstrainAudioChannelCountToDeviceCapabilities(true)
+                    .build()
+            )
+        }
 
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(15_000, 50_000, 2_500, 5_000)
@@ -154,6 +224,7 @@ class CineVaultExoEngine(
             .build()
 
         exoPlayer = ExoPlayer.Builder(context, renderersFactory)
+            .setTrackSelector(trackSelector)
             .setMediaSourceFactory(mediaSourceFactory)
             .setLoadControl(loadControl)
             .setAudioAttributes(audioAttributes, true)
@@ -161,6 +232,50 @@ class CineVaultExoEngine(
             .build()
 
         applySavedLanguagePreferences()
+        if (attachedExternalSubtitle != null) {
+            exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters.buildUpon()
+                .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                .build()
+        }
+
+        exoPlayer.addAnalyticsListener(object : AnalyticsListener {
+            override fun onAudioDecoderInitialized(
+                eventTime: AnalyticsListener.EventTime,
+                decoderName: String,
+                initializedTimestampMs: Long,
+                initializationDurationMs: Long
+            ) {
+                val isFfmpeg = decoderName.startsWith("ffmpeg", ignoreCase = true)
+                val isSoftware = isFfmpeg ||
+                    decoderName.startsWith("c2.android.", ignoreCase = true) ||
+                    decoderName.startsWith("omx.google.", ignoreCase = true) ||
+                    decoderName.contains(".sw.", ignoreCase = true)
+                activeAudioDecoderName = decoderName
+                _isFfmpegAudioDecoder.value = isFfmpeg
+                _isSoftwareAudioDecoder.value = isSoftware
+            }
+
+            override fun onAudioDecoderReleased(
+                eventTime: AnalyticsListener.EventTime,
+                decoderName: String
+            ) {
+                if (activeAudioDecoderName == decoderName) {
+                    activeAudioDecoderName = null
+                    _isFfmpegAudioDecoder.value = false
+                    _isSoftwareAudioDecoder.value = false
+                }
+            }
+
+            override fun onAudioDisabled(
+                eventTime: AnalyticsListener.EventTime,
+                decoderCounters: DecoderCounters
+            ) {
+                activeAudioDecoderName = null
+                _isFfmpegAudioDecoder.value = false
+                _isSoftwareAudioDecoder.value = false
+            }
+        })
 
         mediaSession = MediaSession.Builder(context, exoPlayer)
             .setId("CineVaultTV_${UUID.randomUUID()}")
@@ -172,6 +287,7 @@ class CineVaultExoEngine(
                     Player.STATE_BUFFERING -> _isBuffering.value = true
                     Player.STATE_READY -> {
                         _isBuffering.value = false
+                        _audioPlaybackError.value = null
                         updatePositionAndDuration()
                         attemptInitialResumeIfNeeded()
                         refreshTracks(exoPlayer.currentTracks)
@@ -211,19 +327,50 @@ class CineVaultExoEngine(
                 _isBuffering.value = false
                 _isPlaying.value = false
 
+                val isAudioTrackError = error.errorCode == PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED ||
+                    error.errorCode == PlaybackException.ERROR_CODE_AUDIO_TRACK_WRITE_FAILED ||
+                    error.errorCode in 5000..5999
                 val isDecoderError = error.errorCode == PlaybackException.ERROR_CODE_DECODER_INIT_FAILED ||
+                    error.errorCode == PlaybackException.ERROR_CODE_DECODER_QUERY_FAILED ||
+                    error.errorCode == PlaybackException.ERROR_CODE_DECODING_FAILED ||
                     error.errorCode == PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED ||
-                    error.errorCode == PlaybackException.ERROR_CODE_DECODING_FAILED
+                    error.errorCode == PlaybackException.ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES
 
-                if (isDecoderError) {
-                    val pos = exoPlayer.currentPosition
-                    exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters.buildUpon()
-                        .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
-                        .build()
-                    showStatusBanner("Selected audio format unsupported by device decoder. Reverted to default.")
-                    exoPlayer.prepare()
-                    if (pos > 0) exoPlayer.seekTo(pos)
-                    exoPlayer.play()
+                val exoError = error as? ExoPlaybackException
+                val rendererIsAudio = exoError != null &&
+                    exoError.type == ExoPlaybackException.TYPE_RENDERER &&
+                    (
+                        exoError.rendererFormat?.sampleMimeType?.startsWith("audio/") == true ||
+                            exoError.rendererName?.contains("Audio", ignoreCase = true) == true
+                        )
+                val causeName = error.cause?.javaClass?.simpleName.orEmpty()
+                val causeIsAudio = causeName.contains("Audio", ignoreCase = true) ||
+                    causeName.contains("Ffmpeg", ignoreCase = true)
+
+                if (isAudioTrackError || (isDecoderError && (rendererIsAudio || causeIsAudio))) {
+                    capturePlaybackPosition()
+                    wasPlayingBeforeAudioError = true
+                    val failedTrack = _audioTracks.value.firstOrNull { it.isSelected }?.displayName
+                    val codecName = audioCodecLabel(exoError?.rendererFormat?.sampleMimeType)
+                    val headline = when {
+                        isAudioTrackError && audioPassthroughEnabled ->
+                            "Your TV or receiver rejected this ${codecName ?: "audio"} output."
+                        isAudioTrackError ->
+                            "Audio output could not be initialized for this track."
+                        codecName != null ->
+                            "Unable to decode $codecName audio with the current decoder."
+                        else ->
+                            "This audio track could not be played with the current decoder."
+                    }
+                    val detail = error.cause?.localizedMessage?.takeIf { it.isNotBlank() }
+                        ?: error.localizedMessage
+                        ?: error.errorCodeName
+                    _audioPlaybackError.value = AudioPlaybackError(
+                        message = headline,
+                        detail = detail,
+                        failedTrackLabel = failedTrack,
+                        isAudioTrackError = isAudioTrackError
+                    )
                     return
                 }
 
@@ -232,8 +379,11 @@ class CineVaultExoEngine(
             }
         })
 
-        prepareMediaItem(streamUrl, attachedExternalSubtitle, startPositionMs = 0L)
-        exoPlayer.playWhenReady = true
+        prepareMediaItem(streamUrl, attachedExternalSubtitle, startPositionMs = requestedStartPositionMs)
+        if (abs(initialPlaybackSpeed - 1.0f) >= 0.01f) {
+            exoPlayer.setPlaybackSpeed(initialPlaybackSpeed)
+        }
+        exoPlayer.playWhenReady = initialPlayWhenReady
         exoPlayer.prepare()
         startTicker()
         syncAutoHideTimer()
@@ -298,8 +448,50 @@ class CineVaultExoEngine(
             _durationSeconds.value = durMs / 1000.0
         }
         val posMs = exoPlayer.currentPosition.coerceAtLeast(0L)
-        _currentTimeSeconds.value = posMs / 1000.0
+        if (posMs > 0L) {
+            preservedPositionMs = posMs
+            _currentTimeSeconds.value = posMs / 1000.0
+        } else if (preservedPositionMs > 0L && _audioPlaybackError.value != null) {
+            _currentTimeSeconds.value = preservedPositionMs / 1000.0
+        } else {
+            _currentTimeSeconds.value = posMs / 1000.0
+        }
         updateSkipIntroVisibility()
+    }
+
+    private fun capturePlaybackPosition() {
+        val playerPos = exoPlayer.currentPosition.coerceAtLeast(0L)
+        val flowPos = (_currentTimeSeconds.value * 1000.0).toLong().coerceAtLeast(0L)
+        preservedPositionMs = maxOf(playerPos, if (playerPos == 0L) flowPos else playerPos, preservedPositionMs.takeIf { playerPos == 0L } ?: 0L)
+        _currentTimeSeconds.value = preservedPositionMs / 1000.0
+    }
+
+    fun currentPositionMs(): Long {
+        if (isReleased) return preservedPositionMs
+        val live = exoPlayer.currentPosition.coerceAtLeast(0L)
+        return if (live > 0L) live else preservedPositionMs.coerceAtLeast((_currentTimeSeconds.value * 1000.0).toLong())
+    }
+
+    fun shouldResumePlaying(): Boolean =
+        if (_audioPlaybackError.value != null && !canDismissAudioError()) wasPlayingBeforeAudioError else exoPlayer.playWhenReady
+
+    fun currentExternalSubtitle(): SubtitleTrackItem? = attachedExternalSubtitle
+
+    fun canDismissAudioError(): Boolean =
+        !isReleased && exoPlayer.playbackState != Player.STATE_IDLE && exoPlayer.playerError == null
+
+    fun dismissAudioError() {
+        _audioPlaybackError.value = null
+    }
+
+    fun retryAudioPlayback() {
+        if (isReleased) return
+        val posMs = currentPositionMs()
+        _audioPlaybackError.value = null
+        prepareMediaItem(currentStreamUrl, attachedExternalSubtitle, startPositionMs = posMs)
+        exoPlayer.setPlaybackSpeed(_playbackSpeed.value)
+        exoPlayer.playWhenReady = true
+        exoPlayer.prepare()
     }
 
     private fun attemptInitialResumeIfNeeded() {
@@ -580,6 +772,37 @@ class CineVaultExoEngine(
 
         val rawLabel = fmt.label?.takeIf { it.isNotBlank() }
         val languageName = resolvedLang ?: rawLabel ?: fallback
+
+        if (isAudio) {
+            val baseLang = resolvedLang ?: rawLabel ?: "Unknown"
+            val codecLabel = audioCodecLabel(fmt.sampleMimeType)
+            val channelLabel = audioChannelLayoutLabel(fmt.channelCount)
+            val formatSummary = listOfNotNull(codecLabel, channelLabel).joinToString(" ")
+            val displayName = if (formatSummary.isNotEmpty()) "$baseLang · $formatSummary" else baseLang
+
+            val badges = mutableListOf<String>()
+            if (rawLabel != null &&
+                !rawLabel.equals(baseLang, ignoreCase = true) &&
+                !rawLabel.equals(formatSummary, ignoreCase = true)
+            ) {
+                badges.add(rawLabel)
+            }
+            if (fmt.bitrate > 0) {
+                badges.add("${fmt.bitrate / 1000} kbps")
+            }
+            if ((fmt.roleFlags and C.ROLE_FLAG_COMMENTARY) != 0) {
+                badges.add("Commentary")
+            }
+            if (!isSupported) {
+                badges.add("Unsupported")
+            }
+            return TrackDisplayInfo(
+                displayName = displayName,
+                languageName = languageName,
+                detailBadge = badges.takeIf { it.isNotEmpty() }?.joinToString(" · ")
+            )
+        }
+
         val displayName = when {
             rawLabel != null && resolvedLang != null && !rawLabel.equals(resolvedLang, ignoreCase = true) ->
                 "$resolvedLang · $rawLabel"
@@ -589,33 +812,12 @@ class CineVaultExoEngine(
         }
 
         val badges = mutableListOf<String>()
-        if (isAudio) {
-            if (fmt.channelCount > 0) {
-                badges.add(
-                    when (fmt.channelCount) {
-                        1 -> "Mono"
-                        2 -> "Stereo"
-                        6 -> "5.1"
-                        8 -> "7.1"
-                        else -> "${fmt.channelCount}ch"
-                    }
-                )
-            }
-            audioCodecLabel(fmt.sampleMimeType)?.let { badges.add(it) }
-            if (fmt.bitrate > 0) {
-                badges.add("${fmt.bitrate / 1000} kbps")
-            }
-            if (!isSupported) {
-                badges.add("Unsupported")
-            }
-        } else {
-            subtitleCodecLabel(fmt.sampleMimeType)?.let { badges.add(it) }
-            if ((fmt.selectionFlags and C.SELECTION_FLAG_FORCED) != 0) {
-                badges.add("Forced")
-            }
-            if ((fmt.roleFlags and (C.ROLE_FLAG_CAPTION or C.ROLE_FLAG_DESCRIBES_MUSIC_AND_SOUND)) != 0) {
-                badges.add("SDH")
-            }
+        subtitleCodecLabel(fmt.sampleMimeType)?.let { badges.add(it) }
+        if ((fmt.selectionFlags and C.SELECTION_FLAG_FORCED) != 0) {
+            badges.add("Forced")
+        }
+        if ((fmt.roleFlags and (C.ROLE_FLAG_CAPTION or C.ROLE_FLAG_DESCRIBES_MUSIC_AND_SOUND)) != 0) {
+            badges.add("SDH")
         }
         if ((fmt.roleFlags and C.ROLE_FLAG_COMMENTARY) != 0) {
             badges.add("Commentary")
@@ -630,13 +832,35 @@ class CineVaultExoEngine(
 
     private fun audioCodecLabel(mime: String?): String? = when (mime) {
         MimeTypes.AUDIO_AAC -> "AAC"
-        MimeTypes.AUDIO_AC3 -> "AC3"
-        MimeTypes.AUDIO_E_AC3, MimeTypes.AUDIO_E_AC3_JOC -> "E-AC3"
-        MimeTypes.AUDIO_DTS, MimeTypes.AUDIO_DTS_HD -> "DTS"
+        MimeTypes.AUDIO_AC3 -> "AC-3"
+        MimeTypes.AUDIO_E_AC3 -> "E-AC-3"
+        MimeTypes.AUDIO_E_AC3_JOC -> "E-AC-3 Atmos"
+        MimeTypes.AUDIO_DTS -> "DTS"
+        MimeTypes.AUDIO_DTS_HD -> "DTS-HD"
+        MimeTypes.AUDIO_DTS_EXPRESS -> "DTS Express"
         MimeTypes.AUDIO_TRUEHD -> "TrueHD"
         MimeTypes.AUDIO_OPUS -> "Opus"
         MimeTypes.AUDIO_FLAC -> "FLAC"
-        else -> null
+        MimeTypes.AUDIO_MPEG -> "MP3"
+        MimeTypes.AUDIO_VORBIS -> "Vorbis"
+        MimeTypes.AUDIO_RAW -> "PCM"
+        null -> null
+        else -> when {
+            mime.contains("dts.uhd", ignoreCase = true) -> "DTS:X"
+            mime.startsWith("audio/") -> mime.removePrefix("audio/").uppercase(Locale.US)
+            else -> mime.uppercase(Locale.US)
+        }
+    }
+
+    private fun audioChannelLayoutLabel(channelCount: Int): String? = when {
+        channelCount <= 0 -> null
+        channelCount == 1 -> "Mono"
+        channelCount == 2 -> "Stereo"
+        channelCount == 3 -> "2.1"
+        channelCount == 6 -> "5.1"
+        channelCount == 7 -> "6.1"
+        channelCount == 8 -> "7.1"
+        else -> "${channelCount}ch"
     }
 
     private fun subtitleCodecLabel(mime: String?): String? = when (mime) {
@@ -651,16 +875,41 @@ class CineVaultExoEngine(
     fun selectAudioTrack(option: ExoTrackOption) {
         val group = lastAudioGroups.getOrNull(option.groupIndex) ?: return
         if (!option.isSupported || !group.isTrackSupported(option.trackIndex)) {
+            capturePlaybackPosition()
             val codec = audioCodecLabel(group.getTrackFormat(option.trackIndex).sampleMimeType) ?: "Audio"
-            showStatusBanner("$codec format is not supported on this device.")
+            val detail = when {
+                !isFfmpegExtensionAvailable() ->
+                    "The FFmpeg software decoder extension is not bundled in this build."
+                audioDecoderMode == AudioDecoderMode.DEVICE_ONLY ->
+                    "Built-in decoders do not support $codec. Switch to Auto or Software first to decode it with FFmpeg."
+                else ->
+                    "This track is not supported under ${audioDecoderMode.shortLabel}. Try switching decoder mode or pick another audio track."
+            }
+            _audioPlaybackError.value = AudioPlaybackError(
+                message = "$codec audio is not supported by the current decoder.",
+                detail = detail,
+                failedTrackLabel = option.displayName,
+                isAudioTrackError = false
+            )
             return
         }
+        val needsRecover = _audioPlaybackError.value != null ||
+            exoPlayer.playbackState == Player.STATE_IDLE ||
+            exoPlayer.playerError != null
+        val savedPosMs = currentPositionMs()
+        _audioPlaybackError.value = null
         exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters.buildUpon()
             .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
             .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, option.trackIndex))
             .build()
         option.languageCode?.takeIf { it.isNotBlank() && it != "und" }?.let { code ->
             prefs.edit().putString(PREF_AUDIO_LANG, code).apply()
+        }
+        if (needsRecover) {
+            prepareMediaItem(currentStreamUrl, attachedExternalSubtitle, startPositionMs = savedPosMs)
+            exoPlayer.setPlaybackSpeed(_playbackSpeed.value)
+            exoPlayer.playWhenReady = true
+            exoPlayer.prepare()
         }
         showStatusBanner("Audio: ${option.displayName}")
     }

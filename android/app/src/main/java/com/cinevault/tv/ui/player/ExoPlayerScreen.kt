@@ -24,6 +24,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.displayCutoutPadding
@@ -55,8 +57,10 @@ import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.FastForward
 import androidx.compose.material.icons.filled.FastRewind
 import androidx.compose.material.icons.filled.Forward10
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Replay10
 import androidx.compose.material.icons.filled.ScreenRotation
 import androidx.compose.material.icons.filled.SkipNext
@@ -110,9 +114,12 @@ import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
 import com.cinevault.tv.CineVaultApplication
 import com.cinevault.tv.model.SubtitleTrackItem
+import com.cinevault.tv.player.AudioDecoderMode
+import com.cinevault.tv.player.AudioPlaybackError
 import com.cinevault.tv.player.CineVaultExoEngine
 import com.cinevault.tv.player.formatMediaTime
 import com.cinevault.tv.player.formatPlaybackSpeed
+import com.cinevault.tv.player.isFfmpegExtensionAvailable
 import com.cinevault.tv.ui.components.CineChip
 import com.cinevault.tv.ui.components.CineInteractiveSurface
 import com.cinevault.tv.ui.components.CineTVButton
@@ -145,8 +152,17 @@ fun ExoPlayerScreen(
 ) {
     val context = LocalContext.current
     val downloadManager = remember { CineVaultApplication.instance.downloadManager }
+    val audioSettings = remember { CineVaultApplication.instance.audioSettingsStore }
+    val audioDecoderMode by audioSettings.decoderMode.collectAsState()
+    val audioPassthroughEnabled by audioSettings.passthroughEnabled.collectAsState()
 
-    val engine = remember(streamUrl, subtitle) {
+    var reloadSeed by remember(streamUrl, subtitle) { mutableIntStateOf(0) }
+    var pendingStartPosMs by remember(streamUrl, subtitle) { mutableStateOf<Long?>(null) }
+    var pendingPlayWhenReady by remember(streamUrl, subtitle) { mutableStateOf(true) }
+    var pendingPlaybackSpeed by remember(streamUrl, subtitle) { mutableFloatStateOf(1.0f) }
+    var pendingExternalSub by remember(streamUrl, subtitle) { mutableStateOf<SubtitleTrackItem?>(null) }
+
+    val engine = remember(streamUrl, subtitle, reloadSeed) {
         CineVaultExoEngine(
             context = context,
             downloadManager = downloadManager,
@@ -158,12 +174,35 @@ fun ExoPlayerScreen(
             initialExternalSubtitles = externalSubtitles,
             onSaveProgress = onSaveProgress,
             onPlayNextEpisode = onPlayNextEpisode,
-            onError = { errMsg -> onCloseWithError(errMsg) }
+            onError = { errMsg -> onCloseWithError(errMsg) },
+            audioDecoderMode = audioSettings.decoderMode.value,
+            audioPassthroughEnabled = audioSettings.passthroughEnabled.value,
+            initialStartPositionMs = pendingStartPosMs,
+            initialPlayWhenReady = pendingPlayWhenReady,
+            initialPlaybackSpeed = pendingPlaybackSpeed,
+            initialSelectedExternalSubtitle = pendingExternalSub
         )
     }
 
     val isMobile = LocalAppLayoutMode.current == AppLayoutMode.MOBILE
     var showTrackPicker by remember { mutableStateOf(false) }
+    var trackPickerInitialTab by remember { mutableIntStateOf(0) }
+
+    fun reloadWithAudioSettings(newMode: AudioDecoderMode, newPassthrough: Boolean) {
+        if (newMode == engine.audioDecoderMode && newPassthrough == engine.audioPassthroughEnabled) {
+            engine.retryAudioPlayback()
+            showTrackPicker = false
+            return
+        }
+        pendingStartPosMs = engine.currentPositionMs()
+        pendingPlayWhenReady = engine.shouldResumePlaying()
+        pendingPlaybackSpeed = engine.playbackSpeed.value
+        pendingExternalSub = engine.currentExternalSubtitle()
+        audioSettings.setDecoderMode(newMode)
+        audioSettings.setPassthroughEnabled(newPassthrough)
+        showTrackPicker = false
+        reloadSeed += 1
+    }
     var isLandscapeLocked by remember { mutableStateOf(false) }
     var isRootFocused by remember { mutableStateOf(false) }
     val rootFocusRequester = remember { FocusRequester() }
@@ -222,17 +261,26 @@ fun ExoPlayerScreen(
     val shouldShowSkipIntro by engine.shouldShowSkipIntro.collectAsState()
     val nextEpCountdown by engine.nextEpisodeCountdown.collectAsState()
     val nextEpCancelled by engine.nextEpisodeCancelled.collectAsState()
+    val audioPlaybackError by engine.audioPlaybackError.collectAsState()
 
-    LaunchedEffect(showControls, showTrackPicker) {
-        if (showControls && !showTrackPicker) {
+    LaunchedEffect(engine) {
+        if (reloadSeed > 0) {
+            val ptLabel = if (engine.audioPassthroughEnabled) "Passthrough On" else "PCM"
+            engine.showStatusBanner("Audio: ${engine.audioDecoderMode.shortLabel} · $ptLabel")
+        }
+    }
+
+    LaunchedEffect(showControls, showTrackPicker, audioPlaybackError != null) {
+        if (audioPlaybackError != null || showTrackPicker) return@LaunchedEffect
+        if (showControls) {
             runCatching { playPauseFocusRequester.requestFocus() }
-        } else if (!showControls && !showTrackPicker) {
+        } else {
             runCatching { rootFocusRequester.requestFocus() }
         }
     }
 
-    LaunchedEffect(nextEpCountdown != null, nextEpCancelled, showControls, showTrackPicker) {
-        if (nextEpCountdown != null && nextEpisodeLabel != null && !nextEpCancelled && !showControls && !showTrackPicker) {
+    LaunchedEffect(nextEpCountdown != null, nextEpCancelled, showControls, showTrackPicker, audioPlaybackError != null) {
+        if (nextEpCountdown != null && nextEpisodeLabel != null && !nextEpCancelled && !showControls && !showTrackPicker && audioPlaybackError == null) {
             runCatching { upNextPlayFocusRequester.requestFocus() }
         }
     }
@@ -240,6 +288,13 @@ fun ExoPlayerScreen(
     BackHandler {
         when {
             showTrackPicker -> showTrackPicker = false
+            audioPlaybackError != null -> {
+                if (engine.canDismissAudioError()) {
+                    engine.dismissAudioError()
+                } else {
+                    onCloseWithError(null)
+                }
+            }
             showControls -> engine.setControlsVisible(false)
             else -> onCloseWithError(null)
         }
@@ -258,6 +313,10 @@ fun ExoPlayerScreen(
                         showTrackPicker = false
                         return@onPreviewKeyEvent true
                     }
+                    return@onPreviewKeyEvent false
+                }
+
+                if (audioPlaybackError != null) {
                     return@onPreviewKeyEvent false
                 }
 
@@ -283,9 +342,15 @@ fun ExoPlayerScreen(
                         engine.skipBy(-10.0, showFlash = true)
                         true
                     }
-                    AndroidKeyEvent.KEYCODE_CAPTIONS,
+                    AndroidKeyEvent.KEYCODE_CAPTIONS -> {
+                        engine.showControlsTemporarily(keepVisibleIfPaused = true)
+                        trackPickerInitialTab = 0
+                        showTrackPicker = true
+                        true
+                    }
                     AndroidKeyEvent.KEYCODE_MEDIA_AUDIO_TRACK -> {
                         engine.showControlsTemporarily(keepVisibleIfPaused = true)
+                        trackPickerInitialTab = 1
                         showTrackPicker = true
                         true
                     }
@@ -391,7 +456,7 @@ fun ExoPlayerScreen(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .pointerInput(Unit) {
+                .pointerInput(engine) {
                     awaitPointerEventScope {
                         while (true) {
                             val event = awaitPointerEvent()
@@ -411,7 +476,7 @@ fun ExoPlayerScreen(
                         }
                     }
                 }
-                .pointerInput(Unit) {
+                .pointerInput(engine) {
                     detectTapGestures(
                         onTap = {
                             if (showControls) {
@@ -510,7 +575,7 @@ fun ExoPlayerScreen(
 
         // Player Controls Overlay (Responsive for TV, Mobile Touch, and Mouse)
         AnimatedVisibility(
-            visible = showControls && !showTrackPicker,
+            visible = showControls && !showTrackPicker && audioPlaybackError == null,
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier.fillMaxSize()
@@ -518,7 +583,7 @@ fun ExoPlayerScreen(
             BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxSize()
-                    .pointerInput(Unit) {
+                    .pointerInput(engine) {
                         awaitPointerEventScope {
                             while (true) {
                                 val event = awaitPointerEvent()
@@ -538,7 +603,7 @@ fun ExoPlayerScreen(
                             }
                         }
                     }
-                    .pointerInput(Unit) {
+                    .pointerInput(engine) {
                         detectTapGestures(
                             onTap = {
                                 engine.setControlsVisible(false)
@@ -662,7 +727,10 @@ fun ExoPlayerScreen(
                             text = "Audio & Subs",
                             icon = Icons.Default.ClosedCaption,
                             isPrimary = hasSelectedSubtitle,
-                            onClick = { showTrackPicker = true },
+                            onClick = {
+                                trackPickerInitialTab = 0
+                                showTrackPicker = true
+                            },
                             modifier = Modifier.focusRequester(audioSubsFocusRequester)
                         )
                     } else if (isMobile) {
@@ -740,7 +808,10 @@ fun ExoPlayerScreen(
                                     text = "Audio & Subs",
                                     icon = Icons.Default.ClosedCaption,
                                     isPrimary = hasSelectedSubtitle,
-                                    onClick = { showTrackPicker = true },
+                                    onClick = {
+                                        trackPickerInitialTab = 0
+                                        showTrackPicker = true
+                                    },
                                     modifier = Modifier.focusRequester(audioSubsFocusRequester)
                                 )
                             }
@@ -797,14 +868,52 @@ fun ExoPlayerScreen(
             }
         }
 
+        // Audio Playback Error Recovery Overlay
+        audioPlaybackError?.let { audioErr ->
+            if (!showTrackPicker) {
+                AudioPlaybackErrorOverlay(
+                    error = audioErr,
+                    currentTimeSeconds = currentTime,
+                    currentDecoderMode = audioDecoderMode,
+                    passthroughEnabled = audioPassthroughEnabled,
+                    canDismiss = engine.canDismissAudioError(),
+                    onSwitchDecoderMode = { mode ->
+                        reloadWithAudioSettings(mode, audioPassthroughEnabled)
+                    },
+                    onDisablePassthrough = {
+                        reloadWithAudioSettings(audioDecoderMode, false)
+                    },
+                    onPickAnotherTrack = {
+                        trackPickerInitialTab = 1
+                        showTrackPicker = true
+                    },
+                    onRetry = { engine.retryAudioPlayback() },
+                    onDismissOrClose = {
+                        if (engine.canDismissAudioError()) {
+                            engine.dismissAudioError()
+                        } else {
+                            onCloseWithError(null)
+                        }
+                    }
+                )
+            }
+        }
+
         // Audio Track & Subtitle Language Switcher Dialog (Side Sheet / Modal)
         if (showTrackPicker) {
             AudioSubtitleSwitcherDialog(
                 engine = engine,
+                initialTab = trackPickerInitialTab,
+                currentDecoderMode = audioDecoderMode,
+                onSelectDecoderMode = { mode ->
+                    reloadWithAudioSettings(mode, audioPassthroughEnabled)
+                },
                 onDismiss = {
                     showTrackPicker = false
-                    engine.showControlsTemporarily()
-                    runCatching { audioSubsFocusRequester.requestFocus() }
+                    if (engine.audioPlaybackError.value == null) {
+                        engine.showControlsTemporarily()
+                        runCatching { audioSubsFocusRequester.requestFocus() }
+                    }
                 }
             )
         }
@@ -1076,9 +1185,13 @@ private fun UpNextTVCard(
     }
 }
 
+@kotlin.OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun AudioSubtitleSwitcherDialog(
     engine: CineVaultExoEngine,
+    initialTab: Int = 0,
+    currentDecoderMode: AudioDecoderMode,
+    onSelectDecoderMode: (AudioDecoderMode) -> Unit,
     onDismiss: () -> Unit
 ) {
     val audioTracks by engine.audioTracks.collectAsState()
@@ -1086,8 +1199,11 @@ private fun AudioSubtitleSwitcherDialog(
     val externalSubtitles by engine.externalSubtitles.collectAsState()
     val hasSelectedSubtitle by engine.hasSelectedSubtitle.collectAsState()
     val selectedExternalId by engine.selectedExternalSubtitleId.collectAsState()
+    val isSoftwareAudioDecoder by engine.isSoftwareAudioDecoder.collectAsState()
+    val isFfmpegAudioDecoder by engine.isFfmpegAudioDecoder.collectAsState()
+    val ffmpegAvailable = remember { isFfmpegExtensionAvailable() }
 
-    var selectedTab by remember { mutableIntStateOf(0) } // 0 = Subtitles, 1 = Audio
+    var selectedTab by remember(initialTab) { mutableIntStateOf(initialTab) } // 0 = Subtitles, 1 = Audio
 
     fun displaySubLang(raw: String): String {
         val trimmed = raw.trim()
@@ -1243,6 +1359,51 @@ private fun AudioSubtitleSwitcherDialog(
                         }
                     }
                 } else {
+                    if (isSoftwareAudioDecoder) {
+                        item(key = "sw_decoder_notice", contentType = "decoder_notice") {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(CineGold.copy(alpha = 0.12f))
+                                    .border(1.dp, CineGold.copy(alpha = 0.35f), RoundedCornerShape(10.dp))
+                                    .padding(horizontal = 12.dp, vertical = 9.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Info,
+                                    contentDescription = null,
+                                    tint = CineGold,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = if (isFfmpegAudioDecoder) {
+                                        "Playing with FFmpeg software decoder"
+                                    } else {
+                                        "Playing with software audio decoder"
+                                    },
+                                    color = CineTextPrimary,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium
+                                )
+                            }
+                        }
+                    } else if (!ffmpegAvailable && currentDecoderMode == AudioDecoderMode.SOFTWARE_FIRST) {
+                        item(key = "ffmpeg_missing_notice", contentType = "decoder_notice") {
+                            Text(
+                                text = "FFmpeg decoder extension is not bundled in this build; using device decoder.",
+                                color = CineTextSecondary,
+                                fontSize = 12.sp,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(CineCard)
+                                    .padding(horizontal = 12.dp, vertical = 9.dp)
+                            )
+                        }
+                    }
+
                     if (audioTracks.isEmpty()) {
                         item(key = "default_audio_empty", contentType = "track_empty") {
                             Box(
@@ -1263,7 +1424,45 @@ private fun AudioSubtitleSwitcherDialog(
                                 subtitle = track.detailBadge,
                                 isSelected = track.isSelected,
                                 isSupported = track.isSupported,
-                                onClick = { engine.selectAudioTrack(track) }
+                                onClick = {
+                                    engine.selectAudioTrack(track)
+                                    if (!track.isSupported) {
+                                        onDismiss()
+                                    }
+                                }
+                            )
+                        }
+                    }
+
+                    item(key = "audio_decoder_mode_section", contentType = "decoder_mode_section") {
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 12.dp)
+                        ) {
+                            Text(
+                                text = "AUDIO DECODER",
+                                color = CineTextSecondary,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                AudioDecoderMode.entries.forEach { mode ->
+                                    CineChip(
+                                        text = mode.shortLabel,
+                                        isSelected = currentDecoderMode == mode,
+                                        onClick = { onSelectDecoderMode(mode) }
+                                    )
+                                }
+                            }
+                            Text(
+                                text = "Switching reloads audio at the current position.",
+                                color = CineTextSecondary,
+                                fontSize = 11.sp
                             )
                         }
                     }
@@ -1364,6 +1563,147 @@ private fun TrackRowItem(
                     contentDescription = "External Subtitle",
                     tint = CineTextSecondary,
                     modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+    }
+}
+
+@kotlin.OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AudioPlaybackErrorOverlay(
+    error: AudioPlaybackError,
+    currentTimeSeconds: Double,
+    currentDecoderMode: AudioDecoderMode,
+    passthroughEnabled: Boolean,
+    canDismiss: Boolean,
+    onSwitchDecoderMode: (AudioDecoderMode) -> Unit,
+    onDisablePassthrough: () -> Unit,
+    onPickAnotherTrack: () -> Unit,
+    onRetry: () -> Unit,
+    onDismissOrClose: () -> Unit
+) {
+    val primaryFocus = remember { FocusRequester() }
+    val alternateModes = remember(currentDecoderMode) {
+        when (currentDecoderMode) {
+            AudioDecoderMode.AUTO -> listOf(AudioDecoderMode.SOFTWARE_FIRST, AudioDecoderMode.DEVICE_ONLY)
+            AudioDecoderMode.DEVICE_ONLY -> listOf(AudioDecoderMode.AUTO, AudioDecoderMode.SOFTWARE_FIRST)
+            AudioDecoderMode.SOFTWARE_FIRST -> listOf(AudioDecoderMode.AUTO, AudioDecoderMode.DEVICE_ONLY)
+        }
+    }
+
+    LaunchedEffect(error) {
+        runCatching { primaryFocus.requestFocus() }
+    }
+
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.80f))
+            .pointerInput(Unit) { detectTapGestures { } }
+            .padding(24.dp)
+    ) {
+        Column(
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+            modifier = Modifier
+                .widthIn(min = 320.dp, max = 560.dp)
+                .clip(RoundedCornerShape(18.dp))
+                .background(CineObsidian)
+                .border(1.dp, Color(0xFFCF6679).copy(alpha = 0.65f), RoundedCornerShape(18.dp))
+                .padding(24.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Warning,
+                    contentDescription = null,
+                    tint = Color(0xFFCF6679),
+                    modifier = Modifier.size(28.dp)
+                )
+                Text(
+                    text = "Audio track failed to play",
+                    color = CineTextPrimary,
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+
+            Text(
+                text = error.message,
+                color = CineTextPrimary,
+                fontSize = 15.sp,
+                lineHeight = 21.sp
+            )
+
+            error.failedTrackLabel?.let { trackLabel ->
+                Text(
+                    text = "Track: $trackLabel",
+                    color = CineGold,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+
+            Text(
+                text = error.detail,
+                color = CineTextSecondary,
+                fontSize = 13.sp,
+                lineHeight = 18.sp
+            )
+
+            Text(
+                text = "Position kept at ${formatMediaTime(currentTimeSeconds)} · Decoder: ${currentDecoderMode.shortLabel} · Passthrough: ${if (passthroughEnabled) "On" else "Off"}",
+                color = CineTextSecondary,
+                fontSize = 12.sp
+            )
+
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                var assignedFocus = false
+
+                if (error.isAudioTrackError && passthroughEnabled) {
+                    assignedFocus = true
+                    CineTVButton(
+                        text = "Turn Off Passthrough (PCM)",
+                        isPrimary = true,
+                        onClick = onDisablePassthrough,
+                        modifier = Modifier.focusRequester(primaryFocus)
+                    )
+                }
+
+                alternateModes.forEach { mode ->
+                    val isFirst = !assignedFocus
+                    if (isFirst) assignedFocus = true
+                    CineTVButton(
+                        text = "Try ${mode.shortLabel}",
+                        isPrimary = isFirst,
+                        onClick = { onSwitchDecoderMode(mode) },
+                        modifier = if (isFirst) Modifier.focusRequester(primaryFocus) else Modifier
+                    )
+                }
+
+                CineTVButton(
+                    text = "Pick Another Audio Track",
+                    icon = Icons.Default.Audiotrack,
+                    onClick = onPickAnotherTrack
+                )
+
+                if (!canDismiss) {
+                    CineTVButton(
+                        text = "Retry",
+                        icon = Icons.Default.Refresh,
+                        onClick = onRetry
+                    )
+                }
+
+                CineTVButton(
+                    text = if (canDismiss) "Keep Watching" else "Close Player",
+                    onClick = onDismissOrClose
                 )
             }
         }

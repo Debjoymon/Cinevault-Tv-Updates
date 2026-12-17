@@ -142,6 +142,8 @@ fun HomeScreen(
     onOpenSeeAll: (String, List<MediaItem>) -> Unit,
     onOpenSettings: () -> Unit,
     onAccentChanged: (Color) -> Unit,
+    sharedTrailerPlayerHolder: TrailerPreviewPlayerHolder? = null,
+    isRouteActive: Boolean = true,
     homeViewModel: HomeViewModel = viewModel()
 ) {
     val context = LocalContext.current
@@ -163,7 +165,13 @@ fun HomeScreen(
     var pendingRemoveContinue by remember { mutableStateOf<PlaybackProgressItem?>(null) }
 
     val trailerRepository = remember { TrailerRepository(app.tmdbService) }
-    val trailerPlayerHolder = remember { TrailerPreviewPlayerHolder(context) }
+    val localTrailerPlayerHolder = if (sharedTrailerPlayerHolder == null) {
+        remember(context.applicationContext) { TrailerPreviewPlayerHolder(context.applicationContext) }
+    } else {
+        null
+    }
+    val trailerPlayerHolder = sharedTrailerPlayerHolder ?: localTrailerPlayerHolder!!
+    val isSharedHolder = sharedTrailerPlayerHolder != null
 
     val homeListState = rememberSaveable(key = "home_list_state", saver = LazyListState.Saver) { LazyListState() }
     val cwRowState = rememberSaveable(key = "cw_row_state", saver = LazyListState.Saver) { LazyListState() }
@@ -175,16 +183,25 @@ fun HomeScreen(
         { key: String -> cardFocusRequesters.getOrPut(key) { FocusRequester() } }
     }
 
+    fun openDetailFromHome(item: MediaItem, cardKey: String) {
+        homeViewModel.setExpandedCardKey(null)
+        trailerPlayerHolder.stopAndDetachIf { !it.startsWith("detail_") }
+        activeSharedCardKey?.value = cardKey
+        homeViewModel.recordCardSelection(cardKey)
+        onOpenDetail(item)
+    }
+
     val isParentScrolling by remember { derivedStateOf { homeListState.isScrollInProgress } }
     val autoplayAllowed = remember(
         autoplayPreviews,
+        isRouteActive,
         networkConnected,
         isParentScrolling,
         isHeroTrailerPlaying
     ) {
         TrailerRepository.canAutoplay(
             context = context,
-            autoplaySettingEnabled = autoplayPreviews,
+            autoplaySettingEnabled = autoplayPreviews && isRouteActive,
             networkMonitor = app.networkMonitor,
             isScrollingFast = isParentScrolling,
             isHeroTrailerPlaying = isHeroTrailerPlaying
@@ -194,13 +211,20 @@ fun HomeScreen(
     LaunchedEffect(isParentScrolling) {
         if (isParentScrolling) {
             homeViewModel.setExpandedCardKey(null)
-            trailerPlayerHolder.stopAndDetach()
+            trailerPlayerHolder.stopAndDetachIf { !it.startsWith("detail_") }
         }
     }
 
-    DisposableEffect(lifecycleOwner) {
+    LaunchedEffect(isRouteActive) {
+        if (!isRouteActive) {
+            homeViewModel.setExpandedCardKey(null)
+            trailerPlayerHolder.stopAndDetachIf { !it.startsWith("detail_") }
+        }
+    }
+
+    DisposableEffect(lifecycleOwner, trailerPlayerHolder, isSharedHolder, isRouteActive) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) {
+            if (isRouteActive && (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP)) {
                 homeViewModel.setExpandedCardKey(null)
                 trailerPlayerHolder.pauseForLifecycle()
             }
@@ -209,7 +233,15 @@ fun HomeScreen(
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
             homeViewModel.setExpandedCardKey(null)
-            trailerPlayerHolder.release()
+            if (isSharedHolder) {
+                trailerPlayerHolder.stopAndDetachIf { !it.startsWith("detail_") }
+            }
+        }
+    }
+
+    DisposableEffect(localTrailerPlayerHolder) {
+        onDispose {
+            localTrailerPlayerHolder?.release()
         }
     }
 
@@ -256,20 +288,28 @@ fun HomeScreen(
         }
     }
 
-    // Pause hero slideshow and animations when a row below has focus or user is interacting
-    LaunchedEffect(heroes.size, uiState.heroIndex, heroInteracting, isRowBelowFocused) {
-        if (heroes.size > 1 && !heroInteracting && !isRowBelowFocused) {
+    // Pause hero slideshow and animations when a row below has focus, user is interacting, or Details is open
+    LaunchedEffect(heroes.size, uiState.heroIndex, heroInteracting, isRowBelowFocused, isRouteActive) {
+        if (isRouteActive && heroes.size > 1 && !heroInteracting && !isRowBelowFocused) {
             delay(6500L)
             homeViewModel.nextHero()
         }
     }
 
     // Restore focus to the last clicked card on return from Details
-    LaunchedEffect(pendingFocusRestoreKey, uiState.feed) {
+    LaunchedEffect(pendingFocusRestoreKey, uiState.feed, isRouteActive) {
         val key = pendingFocusRestoreKey ?: return@LaunchedEffect
-        if (uiState.feed != null) {
-            withFrameNanos { }
-            runCatching { cardFocusRequesters[key]?.requestFocus() }
+        if (isRouteActive && uiState.feed != null) {
+            for (attempt in 0 until 6) {
+                withFrameNanos { }
+                val restored = runCatching {
+                    val req = cardFocusRequesters[key] ?: return@runCatching false
+                    req.requestFocus()
+                    true
+                }.getOrDefault(false)
+                if (restored) break
+                delay(40L)
+            }
             homeViewModel.clearPendingFocusRestore()
         }
     }
@@ -315,7 +355,7 @@ fun HomeScreen(
                                 currentIndex = uiState.heroIndex,
                                 accentColor = activeAccent,
                                 isMobile = isMobile,
-                                isAutoPlaying = !heroInteracting && !isRowBelowFocused,
+                                isAutoPlaying = isRouteActive && !heroInteracting && !isRowBelowFocused,
                                 detailsFocusRequester = focusRequesterForKey(heroCardKey),
                                 onPrev = { homeViewModel.prevHero() },
                                 onNext = { homeViewModel.nextHero() },
@@ -324,6 +364,8 @@ fun HomeScreen(
                                     if (focused) isRowBelowFocused = false
                                 },
                                 onPlay = {
+                                    homeViewModel.setExpandedCardKey(null)
+                                    trailerPlayerHolder.stopAndDetachIf { !it.startsWith("detail_") }
                                     onOpenWatch(
                                         WatchTarget(
                                             tmdbId = heroItem.id,
@@ -337,9 +379,7 @@ fun HomeScreen(
                                     )
                                 },
                                 onDetails = {
-                                    activeSharedCardKey?.value = heroCardKey
-                                    homeViewModel.recordCardSelection(heroCardKey)
-                                    onOpenDetail(
+                                    openDetailFromHome(
                                         MediaItem(
                                             id = heroItem.id,
                                             title = heroItem.title,
@@ -350,7 +390,8 @@ fun HomeScreen(
                                             releaseDate = heroItem.releaseDate,
                                             mediaType = "movie",
                                             genreIds = heroItem.genres?.map { it.id }
-                                        )
+                                        ),
+                                        heroCardKey
                                     )
                                 }
                             )
@@ -427,13 +468,11 @@ fun HomeScreen(
                                 progressByTmdbId = uiState.progressByTmdbId,
                                 cardKeyPrefix = "recent",
                                 focusRequesterForKey = focusRequesterForKey,
-                                onSelectWithCardKey = { item, cardKey ->
-                                    homeViewModel.recordCardSelection(cardKey)
-                                    onOpenDetail(item)
-                                },
+                                onSelectWithCardKey = ::openDetailFromHome,
                                 onSeeAll = { onOpenSeeAll("Continue Browsing", uiState.recentMediaItems) },
                                 onRowFocus = { isRowBelowFocused = true },
                                 enableExpandableCards = true,
+                                allowExpand = isRouteActive,
                                 isParentScrolling = isParentScrolling,
                                 isHeroTrailerPlaying = isHeroTrailerPlaying,
                                 autoplayAllowed = autoplayAllowed,
@@ -442,6 +481,8 @@ fun HomeScreen(
                                 trailerRepository = trailerRepository,
                                 trailerPlayerHolder = trailerPlayerHolder,
                                 onPlayItem = { item ->
+                                    homeViewModel.setExpandedCardKey(null)
+                                    trailerPlayerHolder.stopAndDetachIf { !it.startsWith("detail_") }
                                     onOpenWatch(item.toWatchTarget(uiState.progressByTmdbId[item.id]))
                                 },
                                 onToggleWatchlist = { homeViewModel.toggleWatchlist(it) },
@@ -460,13 +501,11 @@ fun HomeScreen(
                             progressByTmdbId = uiState.progressByTmdbId,
                             cardKeyPrefix = "row_${row.title}",
                             focusRequesterForKey = focusRequesterForKey,
-                            onSelectWithCardKey = { item, cardKey ->
-                                homeViewModel.recordCardSelection(cardKey)
-                                onOpenDetail(item)
-                            },
+                            onSelectWithCardKey = ::openDetailFromHome,
                             onSeeAll = { onOpenSeeAll(row.title, row.items) },
                             onRowFocus = { isRowBelowFocused = true },
                             enableExpandableCards = true,
+                            allowExpand = isRouteActive,
                             isParentScrolling = isParentScrolling,
                             isHeroTrailerPlaying = isHeroTrailerPlaying,
                             autoplayAllowed = autoplayAllowed,
@@ -475,6 +514,8 @@ fun HomeScreen(
                             trailerRepository = trailerRepository,
                             trailerPlayerHolder = trailerPlayerHolder,
                             onPlayItem = { item ->
+                                homeViewModel.setExpandedCardKey(null)
+                                trailerPlayerHolder.stopAndDetachIf { !it.startsWith("detail_") }
                                 onOpenWatch(item.toWatchTarget(uiState.progressByTmdbId[item.id]))
                             },
                             onToggleWatchlist = { homeViewModel.toggleWatchlist(it) },
@@ -540,7 +581,7 @@ private fun HeroCarouselTV(
             Modifier.sharedElement(
                 rememberSharedContentState(key = "poster-${hero.id}"),
                 animatedVisibilityScope = animatedVisibilityScope,
-                boundsTransform = { _, _ -> tween(durationMillis = 350, easing = FastOutSlowInEasing) }
+                boundsTransform = { _, _ -> tween(durationMillis = 300, easing = FastOutSlowInEasing) }
             )
         }
     } else {
@@ -552,7 +593,7 @@ private fun HeroCarouselTV(
             Modifier.sharedElement(
                 rememberSharedContentState(key = "title-${hero.id}"),
                 animatedVisibilityScope = animatedVisibilityScope,
-                boundsTransform = { _, _ -> tween(durationMillis = 350, easing = FastOutSlowInEasing) }
+                boundsTransform = { _, _ -> tween(durationMillis = 300, easing = FastOutSlowInEasing) }
             )
         }
     } else {
@@ -937,6 +978,7 @@ fun MediaRowTV(
     onSeeAll: (() -> Unit)? = null,
     onRowFocus: (() -> Unit)? = null,
     enableExpandableCards: Boolean = false,
+    allowExpand: Boolean = true,
     isParentScrolling: Boolean = false,
     isHeroTrailerPlaying: Boolean = false,
     autoplayAllowed: Boolean = false,
@@ -1005,6 +1047,7 @@ fun MediaRowTV(
                             onExpandedCardKeyChanged = onExpandedCardKeyChanged,
                             trailerRepository = trailerRepository,
                             playerHolder = trailerPlayerHolder,
+                            allowExpand = allowExpand,
                             focusRequester = focusRequesterForKey?.invoke(cardKey),
                             onFocused = onRowFocus,
                             onOpenDetail = { selectedItem, selectedKey ->

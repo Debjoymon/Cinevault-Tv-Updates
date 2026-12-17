@@ -661,7 +661,7 @@ fun MoviePosterCardTV(
             Modifier.sharedElement(
                 rememberSharedContentState(key = "poster-${item.id}"),
                 animatedVisibilityScope = animatedVisibilityScope,
-                boundsTransform = { _, _ -> tween(durationMillis = 350, easing = FastOutSlowInEasing) }
+                boundsTransform = { _, _ -> tween(durationMillis = 300, easing = FastOutSlowInEasing) }
             )
         }
     } else {
@@ -673,7 +673,7 @@ fun MoviePosterCardTV(
             Modifier.sharedElement(
                 rememberSharedContentState(key = "title-${item.id}"),
                 animatedVisibilityScope = animatedVisibilityScope,
-                boundsTransform = { _, _ -> tween(durationMillis = 350, easing = FastOutSlowInEasing) }
+                boundsTransform = { _, _ -> tween(durationMillis = 300, easing = FastOutSlowInEasing) }
             )
         }
     } else {
