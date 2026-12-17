@@ -147,6 +147,7 @@ cat >> "${MEDIA3_DIR}/libraries/decoder_ffmpeg/build.gradle" <<EOF
 android {
     ndkVersion = "${NDK_VERSION}"
     defaultConfig {
+        minSdk = ${MIN_API}
         ndk {
             abiFilters.clear()
             abiFilters.addAll(["arm64-v8a", "armeabi-v7a"])

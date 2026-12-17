@@ -1,0 +1,989 @@
+Run SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+yes: standard output: Broken pipe
+==> Media3 version : 1.5.1
+==> FFmpeg branch  : release/6.0 (LGPLv2.1 only, no GPL/nonfree)
+==> NDK path       : /usr/local/lib/android/sdk/ndk/26.1.10909125
+==> Host platform  : linux-x86_64
+==> Min Android API: 24
+==> Decoders       : ac3 eac3 dca truehd
+==> Target ABIs    : arm64-v8a armeabi-v7a
+==> Cloning androidx/media tag 1.5.1...
+Cloning into '/home/runner/work/Cinevault-Tv-Updates/Cinevault-Tv-Updates/.ffmpeg-build/media3'...
+warning: refs/tags/1.5.1 795ee2df9bdbce7461dd07b9d9a75fabe6d79208 is not a commit!
+Note: switching to '76088cd6af7f263aba238b7a48d64bd4f060cb8b'.
+
+You are in 'detached HEAD' state. You can look around, make experimental
+changes and commit them, and you can discard any commits you make in this
+state without impacting any branches by switching back to a branch.
+
+If you want to create a new branch to retain commits you create, you may
+do so (now or later) by using -c with the switch command. Example:
+
+  git switch -c <new-branch-name>
+
+Or undo this operation with:
+
+  git switch -
+
+Turn off this advice by setting config variable advice.detachedHead to false
+
+==> Cloning FFmpeg branch release/6.0...
+Cloning into '/home/runner/work/Cinevault-Tv-Updates/Cinevault-Tv-Updates/.ffmpeg-build/media3/libraries/decoder_ffmpeg/src/main/jni/ffmpeg'...
+==> Patching Media3 build_ffmpeg.sh for LGPL-only flags and ARM-only ABIs...
+==> Compiling FFmpeg static libraries for armeabi-v7a and arm64-v8a...
+FFMPEG_MODULE_PATH is /home/runner/work/Cinevault-Tv-Updates/Cinevault-Tv-Updates/.ffmpeg-build/media3/libraries/decoder_ffmpeg/src/main
+NDK path is /usr/local/lib/android/sdk/ndk/26.1.10909125
+Host platform is linux-x86_64
+ANDROID_ABI is 24
+Enabled decoders are ac3 eac3 dca truehd
+Using 4 jobs for make
+install prefix            /usr/local
+source path               .
+C compiler                /usr/local/lib/android/sdk/ndk/26.1.10909125/toolchains/llvm/prebuilt/linux-x86_64/bin/armv7a-linux-androideabi24-clang
+C library                 bionic
+host C compiler           gcc
+host C library            glibc
+ARCH                      arm (armv7-a)
+big-endian                no
+runtime cpu detection     yes
+ARMv5TE enabled           yes
+ARMv6 enabled             yes
+ARMv6T2 enabled           yes
+VFP enabled               yes
+NEON enabled              yes
+THUMB enabled             no
+debug symbols             yes
+strip symbols             yes
+optimize for size         no
+optimizations             yes
+static                    yes
+shared                    no
+postprocessing support    no
+network support           no
+threading support         pthreads
+safe bitstream reader     yes
+texi2html enabled         no
+perl enabled              yes
+pod2man enabled           yes
+makeinfo enabled          yes
+makeinfo supports HTML    yes
+xmllint enabled           no
+
+External libraries:
+zlib
+
+External libraries providing hardware acceleration:
+cuda_llvm
+
+Libraries:
+avcodec                 avutil                  swresample
+
+Programs:
+
+Enabled decoders:
+ac3                     eac3
+dca                     truehd
+
+Enabled encoders:
+
+Enabled hwaccels:
+
+Enabled parsers:
+ac3                     mlp
+
+Enabled demuxers:
+
+Enabled muxers:
+
+Enabled protocols:
+
+Enabled filters:
+
+Enabled bsfs:
+
+Enabled indevs:
+
+Enabled outdevs:
+
+License: LGPL version 2.1 or later
+
+WARNING: /usr/local/lib/android/sdk/ndk/26.1.10909125/toolchains/llvm/prebuilt/linux-x86_64/bin/armv7a-linux-androideabi24-pkg-config not found, library detection may fail.
+GEN	libavcodec/libavcodec.version
+GEN	libswresample/libswresample.version
+GEN	libavutil/libavutil.version
+CC	libavcodec/aac_ac3_parser.o
+CC	libavcodec/ac3.o
+CC	libavcodec/ac3_channel_layout_tab.o
+CC	libavcodec/ac3_parser.o
+CC	libavcodec/ac3dec_data.o
+CC	libavcodec/ac3dec_float.o
+CC	libavcodec/ac3dsp.o
+CC	libavcodec/ac3tab.o
+CC	libavcodec/adts_parser.o
+CC	libavcodec/allcodecs.o
+AS	libavcodec/arm/ac3dsp_arm.o
+AS	libavcodec/arm/ac3dsp_armv6.o
+CC	libavcodec/arm/ac3dsp_init_arm.o
+AS	libavcodec/arm/ac3dsp_neon.o
+CC	libavcodec/arm/fmtconvert_init_arm.o
+AS	libavcodec/arm/fmtconvert_neon.o
+AS	libavcodec/arm/fmtconvert_vfp.o
+AS	libavcodec/arm/idctdsp_arm.o
+AS	libavcodec/arm/idctdsp_armv6.o
+CC	libavcodec/arm/idctdsp_init_arm.o
+CC	libavcodec/arm/idctdsp_init_armv5te.o
+CC	libavcodec/arm/idctdsp_init_armv6.o
+CC	libavcodec/arm/idctdsp_init_neon.o
+AS	libavcodec/arm/idctdsp_neon.o
+AS	libavcodec/arm/jrevdct_arm.o
+AS	libavcodec/arm/mlpdsp_armv5te.o
+AS	libavcodec/arm/mlpdsp_armv6.o
+CC	libavcodec/arm/mlpdsp_init_arm.o
+AS	libavcodec/arm/simple_idct_arm.o
+AS	libavcodec/arm/simple_idct_armv5te.o
+AS	libavcodec/arm/simple_idct_armv6.o
+AS	libavcodec/arm/simple_idct_neon.o
+CC	libavcodec/arm/synth_filter_init_arm.o
+AS	libavcodec/arm/synth_filter_neon.o
+AS	libavcodec/arm/synth_filter_vfp.o
+CC	libavcodec/avcodec.o
+CC	libavcodec/avdct.o
+CC	libavcodec/avpacket.o
+CC	libavcodec/bitstream.o
+CC	libavcodec/bitstream_filters.o
+CC	libavcodec/bsf.o
+CC	libavcodec/bswapdsp.o
+CC	libavcodec/codec_desc.o
+CC	libavcodec/codec_par.o
+CC	libavcodec/d3d11va.o
+CC	libavcodec/dca.o
+CC	libavcodec/dca_core.o
+CC	libavcodec/dca_exss.o
+CC	libavcodec/dca_lbr.o
+CC	libavcodec/dca_sample_rate_tab.o
+CC	libavcodec/dca_xll.o
+CC	libavcodec/dcadata.o
+CC	libavcodec/dcadct.o
+CC	libavcodec/dcadec.o
+CC	libavcodec/dcadsp.o
+CC	libavcodec/dcahuff.o
+CC	libavcodec/decode.o
+CC	libavcodec/dirac.o
+CC	libavcodec/dv_profile.o
+CC	libavcodec/eac3_data.o
+CC	libavcodec/encode.o
+CC	libavcodec/faandct.o
+CC	libavcodec/faanidct.o
+CC	libavcodec/fdctdsp.o
+CC	libavcodec/fmtconvert.o
+CC	libavcodec/get_buffer.o
+CC	libavcodec/idctdsp.o
+CC	libavcodec/imgconvert.o
+CC	libavcodec/jfdctfst.o
+CC	libavcodec/jfdctint.o
+CC	libavcodec/jni.o
+CC	libavcodec/jrevdct.o
+CC	libavcodec/kbdwin.o
+CC	libavcodec/mathtables.o
+CC	libavcodec/mediacodec.o
+CC	libavcodec/mlp.o
+CC	libavcodec/mlp_parse.o
+CC	libavcodec/mlp_parser.o
+CC	libavcodec/mlpdec.o
+CC	libavcodec/mlpdsp.o
+CC	libavcodec/mpeg12framerate.o
+CC	libavcodec/options.o
+In file included from libavcodec/options.c:38:
+libavcodec/options_table.h:273:116: warning: implicit conversion from 'unsigned long long' to 'double' changes value from 18446744073709551615 to 18446744073709551616 [-Wimplicit-const-int-float-conversion]
+CC	libavcodec/parser.o
+{"request_channel_layout", NULL, OFFSET(request_channel_layout), AV_OPT_TYPE_CHANNEL_LAYOUT, {.i64 = DEFAULT }, 0, UINT64_MAX, A|D, "request_channel_layout"},
+~                                                                                                                  ^~~~~~~~~~
+/usr/local/lib/android/sdk/ndk/26.1.10909125/toolchains/llvm/prebuilt/linux-x86_64/bin/../sysroot/usr/include/stdint.h:193:27: note: expanded from macro 'UINT64_MAX'
+#define UINT64_MAX       (UINT64_C(18446744073709551615))
+                          ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/usr/local/lib/android/sdk/ndk/26.1.10909125/toolchains/llvm/prebuilt/linux-x86_64/bin/../sysroot/usr/include/stdint.h:148:27: note: expanded from macro 'UINT64_C'
+#  define UINT64_C(c)     c ## ULL
+CC	libavcodec/parsers.o
+                          ^~~~~~~~
+<scratch space>:90:1: note: expanded from here
+18446744073709551615ULL
+^~~~~~~~~~~~~~~~~~~~~~~
+In file included from libavcodec/options.c:38:
+libavcodec/options_table.h:272:100: warning: implicit conversion from 'unsigned long long' to 'double' changes value from 18446744073709551615 to 18446744073709551616 [-Wimplicit-const-int-float-conversion]
+{"channel_layout", NULL, OFFSET(channel_layout), AV_OPT_TYPE_CHANNEL_LAYOUT, {.i64 = DEFAULT }, 0, UINT64_MAX, A|E|D, "channel_layout"},
+~                                                                                                  ^~~~~~~~~~
+/usr/local/lib/android/sdk/ndk/26.1.10909125/toolchains/llvm/prebuilt/linux-x86_64/bin/../sysroot/usr/include/stdint.h:193:27: note: expanded from macro 'UINT64_MAX'
+#define UINT64_MAX       (UINT64_C(18446744073709551615))
+CC	libavcodec/profiles.o
+                          ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/usr/local/lib/android/sdk/ndk/26.1.10909125/toolchains/llvm/prebuilt/linux-x86_64/bin/../sysroot/usr/include/stdint.h:148:27: note: expanded from macro 'UINT64_C'
+#  define UINT64_C(c)     c ## ULL
+                          ^~~~~~~~
+<scratch space>:89:1: note: expanded from here
+18446744073709551615ULL
+^~~~~~~~~~~~~~~~~~~~~~~
+In file included from libavcodec/options.c:38:
+libavcodec/options_table.h:48:110: warning: implicit conversion from 'long long' to 'double' changes value from 9223372036854775807 to 9223372036854775808 [-Wimplicit-const-int-float-conversion]
+{"b", "set bitrate (in bits/s)", OFFSET(bit_rate), AV_OPT_TYPE_INT64, {.i64 = AV_CODEC_DEFAULT_BITRATE }, 0, INT64_MAX, A|V|E},
+~                                                                                                            ^~~~~~~~~
+/usr/local/lib/android/sdk/ndk/26.1.10909125/toolchains/llvm/prebuilt/linux-x86_64/bin/../sysroot/usr/include/stdint.h:188:27: note: expanded from macro 'INT64_MAX'
+#define INT64_MAX        (INT64_C(9223372036854775807))
+                          ^~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/usr/local/lib/android/sdk/ndk/26.1.10909125/toolchains/llvm/prebuilt/linux-x86_64/bin/../sysroot/usr/include/stdint.h:147:27: note: expanded from macro 'INT64_C'
+#  define INT64_C(c)      c ## LL
+                          ^~~~~~~
+<scratch space>:88:1: note: expanded from here
+9223372036854775807LL
+^~~~~~~~~~~~~~~~~~~~~
+3 warnings generated.
+CC	libavcodec/pthread.o
+CC	libavcodec/pthread_frame.o
+CC	libavcodec/pthread_slice.o
+CC	libavcodec/qsv_api.o
+CC	libavcodec/raw.o
+CC	libavcodec/simple_idct.o
+CC	libavcodec/synth_filter.o
+CC	libavcodec/utils.o
+CC	libavcodec/version.o
+CC	libavcodec/vlc.o
+CC	libavcodec/vorbis_parser.o
+CC	libavcodec/xiph.o
+GEN	libavcodec/libavcodec.pc
+CC	libswresample/arm/audio_convert_init.o
+AS	libswresample/arm/audio_convert_neon.o
+AS	libswresample/arm/resample.o
+CC	libswresample/arm/resample_init.o
+CC	libswresample/audioconvert.o
+CC	libswresample/dither.o
+CC	libswresample/options.o
+libswresample/options.c:132:144: warning: implicit conversion from 'long long' to 'double' changes value from 9223372036854775807 to 9223372036854775808 [-Wimplicit-const-int-float-conversion]
+                                                        , OFFSET(firstpts_in_samples), AV_OPT_TYPE_INT64 ,{.i64=AV_NOPTS_VALUE    }, INT64_MIN,INT64_MAX, PARAM },
+                                                                                                                                               ^~~~~~~~~
+/usr/local/lib/android/sdk/ndk/26.1.10909125/toolchains/llvm/prebuilt/linux-x86_64/bin/../sysroot/usr/include/stdint.h:188:27: note: expanded from macro 'INT64_MAX'
+CC	libswresample/rematrix.o
+#define INT64_MAX        (INT64_C(9223372036854775807))
+                          ^~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/usr/local/lib/android/sdk/ndk/26.1.10909125/toolchains/llvm/prebuilt/linux-x86_64/bin/../sysroot/usr/include/stdint.h:147:27: note: expanded from macro 'INT64_C'
+#  define INT64_C(c)      c ## LL
+                          ^~~~~~~
+<scratch space>:94:1: note: expanded from here
+9223372036854775807LL
+^~~~~~~~~~~~~~~~~~~~~
+libswresample/options.c:70:145: warning: implicit conversion from 'long long' to 'double' changes value from 9223372036854775807 to 9223372036854775808 [-Wimplicit-const-int-float-conversion]
+                                                          OFFSET(user_out_ch_layout), AV_OPT_TYPE_CHANNEL_LAYOUT, {.i64=0         }, INT64_MIN, INT64_MAX, PARAM|DEPREC, "channel_layout"},
+                                                                                                                                                ^~~~~~~~~
+/usr/local/lib/android/sdk/ndk/26.1.10909125/toolchains/llvm/prebuilt/linux-x86_64/bin/../sysroot/usr/include/stdint.h:188:27: note: expanded from macro 'INT64_MAX'
+#define INT64_MAX        (INT64_C(9223372036854775807))
+                          ^~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/usr/local/lib/android/sdk/ndk/26.1.10909125/toolchains/llvm/prebuilt/linux-x86_64/bin/../sysroot/usr/include/stdint.h:147:27: note: expanded from macro 'INT64_C'
+#  define INT64_C(c)      c ## LL
+                          ^~~~~~~
+<scratch space>:91:1: note: expanded from here
+9223372036854775807LL
+^~~~~~~~~~~~~~~~~~~~~
+libswresample/options.c:68:145: warning: implicit conversion from 'long long' to 'double' changes value from 9223372036854775807 to 9223372036854775808 [-Wimplicit-const-int-float-conversion]
+                                                          OFFSET(user_out_ch_layout), AV_OPT_TYPE_CHANNEL_LAYOUT, {.i64=0         }, INT64_MIN, INT64_MAX, PARAM|DEPREC, "channel_layout"},
+                                                                                                                                                ^~~~~~~~~
+/usr/local/lib/android/sdk/ndk/26.1.10909125/toolchains/llvm/prebuilt/linux-x86_64/bin/../sysroot/usr/include/stdint.h:188:27: note: expanded from macro 'INT64_MAX'
+#define INT64_MAX        (INT64_C(9223372036854775807))
+                          ^~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/usr/local/lib/android/sdk/ndk/26.1.10909125/toolchains/llvm/prebuilt/linux-x86_64/bin/../sysroot/usr/include/stdint.h:147:27: note: expanded from macro 'INT64_C'
+#  define INT64_C(c)      c ## LL
+                          ^~~~~~~
+<scratch space>:89:1: note: expanded from here
+9223372036854775807LL
+^~~~~~~~~~~~~~~~~~~~~
+libswresample/options.c:66:145: warning: implicit conversion from 'long long' to 'double' changes value from 9223372036854775807 to 9223372036854775808 [-Wimplicit-const-int-float-conversion]
+                                                          OFFSET(user_in_ch_layout), AV_OPT_TYPE_CHANNEL_LAYOUT, {.i64=0          }, INT64_MIN, INT64_MAX, PARAM|DEPREC, "channel_layout"},
+                                                                                                                                                ^~~~~~~~~
+/usr/local/lib/android/sdk/ndk/26.1.10909125/toolchains/llvm/prebuilt/linux-x86_64/bin/../sysroot/usr/include/stdint.h:188:27: note: expanded from macro 'INT64_MAX'
+#define INT64_MAX        (INT64_C(9223372036854775807))
+                          ^~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/usr/local/lib/android/sdk/ndk/26.1.10909125/toolchains/llvm/prebuilt/linux-x86_64/bin/../sysroot/usr/include/stdint.h:147:27: note: expanded from macro 'INT64_C'
+#  define INT64_C(c)      c ## LL
+                          ^~~~~~~
+<scratch space>:87:1: note: expanded from here
+9223372036854775807LL
+^~~~~~~~~~~~~~~~~~~~~
+libswresample/options.c:64:145: warning: implicit conversion from 'long long' to 'double' changes value from 9223372036854775807 to 9223372036854775808 [-Wimplicit-const-int-float-conversion]
+                                                          OFFSET(user_in_ch_layout), AV_OPT_TYPE_CHANNEL_LAYOUT, {.i64=0          }, INT64_MIN, INT64_MAX, PARAM|DEPREC, "channel_layout"},
+                                                                                                                                                ^~~~~~~~~
+/usr/local/lib/android/sdk/ndk/26.1.10909125/toolchains/llvm/prebuilt/linux-x86_64/bin/../sysroot/usr/include/stdint.h:188:27: note: expanded from macro 'INT64_MAX'
+#define INT64_MAX        (INT64_C(9223372036854775807))
+                          ^~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/usr/local/lib/android/sdk/ndk/26.1.10909125/toolchains/llvm/prebuilt/linux-x86_64/bin/../sysroot/usr/include/stdint.h:147:27: note: expanded from macro 'INT64_C'
+#  define INT64_C(c)      c ## LL
+                          ^~~~~~~
+<scratch space>:85:1: note: expanded from here
+9223372036854775807LL
+^~~~~~~~~~~~~~~~~~~~~
+5 warnings generated.
+CC	libswresample/resample.o
+CC	libswresample/resample_dsp.o
+CC	libswresample/swresample.o
+CC	libswresample/swresample_frame.o
+CC	libswresample/version.o
+GEN	libswresample/libswresample.pc
+CC	libavutil/../compat/strtod.o
+CC	libavutil/adler32.o
+CC	libavutil/aes.o
+CC	libavutil/aes_ctr.o
+CC	libavutil/ambient_viewing_environment.o
+CC	libavutil/arm/cpu.o
+CC	libavutil/arm/float_dsp_init_arm.o
+CC	libavutil/arm/float_dsp_init_neon.o
+CC	libavutil/arm/float_dsp_init_vfp.o
+AS	libavutil/arm/float_dsp_neon.o
+AS	libavutil/arm/float_dsp_vfp.o
+CC	libavutil/audio_fifo.o
+CC	libavutil/avsscanf.o
+CC	libavutil/avstring.o
+CC	libavutil/base64.o
+CC	libavutil/blowfish.o
+CC	libavutil/bprint.o
+CC	libavutil/buffer.o
+CC	libavutil/camellia.o
+CC	libavutil/cast5.o
+CC	libavutil/channel_layout.o
+CC	libavutil/cpu.o
+libavutil/cpu.c:116:76: warning: implicit conversion from 'long long' to 'double' changes value from 9223372036854775807 to 9223372036854775808 [-Wimplicit-const-int-float-conversion]
+        { "flags"   , NULL, 0, AV_OPT_TYPE_FLAGS, { .i64 = 0 }, INT64_MIN, INT64_MAX, .unit = "flags" },
+        ~                                                                  ^~~~~~~~~
+/usr/local/lib/android/sdk/ndk/26.1.10909125/toolchains/llvm/prebuilt/linux-x86_64/bin/../sysroot/usr/include/stdint.h:188:27: note: expanded from macro 'INT64_MAX'
+#define INT64_MAX        (INT64_C(9223372036854775807))
+                          ^~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/usr/local/lib/android/sdk/ndk/26.1.10909125/toolchains/llvm/prebuilt/linux-x86_64/bin/../sysroot/usr/include/stdint.h:147:27: note: expanded from macro 'INT64_C'
+#  define INT64_C(c)      c ## LL
+                          ^~~~~~~
+<scratch space>:96:1: note: expanded from here
+9223372036854775807LL
+^~~~~~~~~~~~~~~~~~~~~
+1 warning generated.
+CC	libavutil/crc.o
+CC	libavutil/csp.o
+CC	libavutil/des.o
+CC	libavutil/detection_bbox.o
+CC	libavutil/dict.o
+CC	libavutil/display.o
+CC	libavutil/dovi_meta.o
+CC	libavutil/downmix_info.o
+CC	libavutil/encryption_info.o
+CC	libavutil/error.o
+CC	libavutil/eval.o
+CC	libavutil/fifo.o
+libavutil/eval.c:237:41: warning: implicit conversion from 'unsigned long long' to 'double' changes value from 18446744073709551615 to 18446744073709551616 [-Wimplicit-const-int-float-conversion]
+            return e->value * (r * (1.0/UINT64_MAX));
+                                       ~^~~~~~~~~~
+/usr/local/lib/android/sdk/ndk/26.1.10909125/toolchains/llvm/prebuilt/linux-x86_64/bin/../sysroot/usr/include/stdint.h:193:27: note: expanded from macro 'UINT64_MAX'
+#define UINT64_MAX       (UINT64_C(18446744073709551615))
+                          ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/usr/local/lib/android/sdk/ndk/26.1.10909125/toolchains/llvm/prebuilt/linux-x86_64/bin/../sysroot/usr/include/stdint.h:148:27: note: expanded from macro 'UINT64_C'
+#  define UINT64_C(c)     c ## ULL
+                          ^~~~~~~~
+<scratch space>:84:1: note: expanded from here
+18446744073709551615ULL
+^~~~~~~~~~~~~~~~~~~~~~~
+CC	libavutil/file.o
+CC	libavutil/file_open.o
+CC	libavutil/film_grain_params.o
+CC	libavutil/fixed_dsp.o
+CC	libavutil/float_dsp.o
+CC	libavutil/frame.o
+1 warning generated.
+CC	libavutil/hash.o
+CC	libavutil/hdr_dynamic_metadata.o
+CC	libavutil/hdr_dynamic_vivid_metadata.o
+CC	libavutil/hmac.o
+CC	libavutil/hwcontext.o
+CC	libavutil/hwcontext_stub.o
+CC	libavutil/imgutils.o
+CC	libavutil/integer.o
+CC	libavutil/intmath.o
+CC	libavutil/lfg.o
+CC	libavutil/lls.o
+CC	libavutil/log.o
+CC	libavutil/log2_tab.o
+CC	libavutil/lzo.o
+CC	libavutil/mastering_display_metadata.o
+CC	libavutil/mathematics.o
+CC	libavutil/md5.o
+CC	libavutil/mem.o
+CC	libavutil/murmur3.o
+CC	libavutil/opt.o
+CC	libavutil/parseutils.o
+CC	libavutil/pixdesc.o
+CC	libavutil/pixelutils.o
+CC	libavutil/random_seed.o
+CC	libavutil/rational.o
+CC	libavutil/rc4.o
+CC	libavutil/reverse.o
+CC	libavutil/ripemd.o
+CC	libavutil/samplefmt.o
+CC	libavutil/sha.o
+CC	libavutil/sha512.o
+CC	libavutil/slicethread.o
+CC	libavutil/spherical.o
+CC	libavutil/stereo3d.o
+CC	libavutil/tea.o
+CC	libavutil/threadmessage.o
+CC	libavutil/time.o
+CC	libavutil/timecode.o
+CC	libavutil/tree.o
+CC	libavutil/twofish.o
+CC	libavutil/tx.o
+CC	libavutil/tx_double.o
+CC	libavutil/tx_float.o
+CC	libavutil/tx_int32.o
+CC	libavutil/utils.o
+CC	libavutil/uuid.o
+CC	libavutil/version.o
+CC	libavutil/video_enc_params.o
+CC	libavutil/xga_font_data.o
+CC	libavutil/xtea.o
+GEN	libavutil/libavutil.pc
+AR	libavcodec/libavcodec.a
+AR	libswresample/libswresample.a
+AR	libavutil/libavutil.a
+INSTALL	libavcodec/libavcodec.a
+INSTALL	libswresample/libswresample.a
+INSTALL	libavutil/libavutil.a
+install prefix            /usr/local
+source path               .
+C compiler                /usr/local/lib/android/sdk/ndk/26.1.10909125/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android24-clang
+C library                 bionic
+host C compiler           gcc
+host C library            glibc
+ARCH                      aarch64 (armv8-a)
+big-endian                no
+runtime cpu detection     yes
+NEON enabled              yes
+VFP enabled               yes
+debug symbols             yes
+strip symbols             yes
+optimize for size         no
+optimizations             yes
+static                    yes
+shared                    no
+postprocessing support    no
+network support           no
+threading support         pthreads
+safe bitstream reader     yes
+texi2html enabled         no
+perl enabled              yes
+pod2man enabled           yes
+makeinfo enabled          yes
+makeinfo supports HTML    yes
+xmllint enabled           no
+
+External libraries:
+zlib
+
+External libraries providing hardware acceleration:
+cuda_llvm
+
+Libraries:
+avcodec                 avutil                  swresample
+
+Programs:
+
+Enabled decoders:
+ac3                     eac3
+dca                     truehd
+
+Enabled encoders:
+
+Enabled hwaccels:
+
+Enabled parsers:
+ac3                     mlp
+
+Enabled demuxers:
+
+Enabled muxers:
+
+Enabled protocols:
+
+Enabled filters:
+
+Enabled bsfs:
+
+Enabled indevs:
+
+Enabled outdevs:
+
+License: LGPL version 2.1 or later
+
+WARNING: /usr/local/lib/android/sdk/ndk/26.1.10909125/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android24-pkg-config not found, library detection may fail.
+config_components.h is unchanged
+libavutil/avconfig.h is unchanged
+libavfilter/filter_list.c is unchanged
+libavcodec/codec_list.c is unchanged
+libavcodec/parser_list.c is unchanged
+libavcodec/bsf_list.c is unchanged
+libavformat/demuxer_list.c is unchanged
+libavformat/muxer_list.c is unchanged
+libavdevice/indev_list.c is unchanged
+libavdevice/outdev_list.c is unchanged
+libavformat/protocol_list.c is unchanged
+GEN	libavcodec/libavcodec.version
+GEN	libswresample/libswresample.version
+GEN	libavutil/libavutil.version
+CC	libavcodec/aac_ac3_parser.o
+CC	libavcodec/aarch64/fmtconvert_init.o
+AS	libavcodec/aarch64/fmtconvert_neon.o
+CC	libavcodec/aarch64/idctdsp_init_aarch64.o
+AS	libavcodec/aarch64/idctdsp_neon.o
+AS	libavcodec/aarch64/simple_idct_neon.o
+CC	libavcodec/aarch64/synth_filter_init.o
+AS	libavcodec/aarch64/synth_filter_neon.o
+CC	libavcodec/ac3.o
+CC	libavcodec/ac3_channel_layout_tab.o
+CC	libavcodec/ac3_parser.o
+CC	libavcodec/ac3dec_data.o
+CC	libavcodec/ac3dec_float.o
+CC	libavcodec/ac3dsp.o
+CC	libavcodec/ac3tab.o
+CC	libavcodec/adts_parser.o
+CC	libavcodec/allcodecs.o
+CC	libavcodec/avcodec.o
+CC	libavcodec/avdct.o
+CC	libavcodec/avpacket.o
+CC	libavcodec/bitstream.o
+CC	libavcodec/bitstream_filters.o
+CC	libavcodec/bsf.o
+CC	libavcodec/bswapdsp.o
+CC	libavcodec/codec_desc.o
+CC	libavcodec/codec_par.o
+CC	libavcodec/d3d11va.o
+CC	libavcodec/dca.o
+CC	libavcodec/dca_core.o
+CC	libavcodec/dca_exss.o
+CC	libavcodec/dca_lbr.o
+CC	libavcodec/dca_sample_rate_tab.o
+CC	libavcodec/dca_xll.o
+CC	libavcodec/dcadata.o
+CC	libavcodec/dcadct.o
+CC	libavcodec/dcadec.o
+CC	libavcodec/dcadsp.o
+CC	libavcodec/dcahuff.o
+CC	libavcodec/decode.o
+CC	libavcodec/dirac.o
+CC	libavcodec/dv_profile.o
+CC	libavcodec/eac3_data.o
+CC	libavcodec/encode.o
+CC	libavcodec/faandct.o
+CC	libavcodec/faanidct.o
+CC	libavcodec/fdctdsp.o
+CC	libavcodec/fmtconvert.o
+CC	libavcodec/get_buffer.o
+CC	libavcodec/idctdsp.o
+CC	libavcodec/imgconvert.o
+CC	libavcodec/jfdctfst.o
+CC	libavcodec/jfdctint.o
+CC	libavcodec/jni.o
+CC	libavcodec/jrevdct.o
+CC	libavcodec/kbdwin.o
+CC	libavcodec/mathtables.o
+CC	libavcodec/mediacodec.o
+CC	libavcodec/mlp.o
+CC	libavcodec/mlp_parse.o
+CC	libavcodec/mlp_parser.o
+CC	libavcodec/mlpdec.o
+CC	libavcodec/mlpdsp.o
+CC	libavcodec/mpeg12framerate.o
+CC	libavcodec/options.o
+In file included from libavcodec/options.c:38:
+libavcodec/options_table.h:273:116: warning: implicit conversion from 'unsigned long' to 'double' changes value from 18446744073709551615 to 18446744073709551616 [-Wimplicit-const-int-float-conversion]
+{"request_channel_layout", NULL, OFFSET(request_channel_layout), AV_OPT_TYPE_CHANNEL_LAYOUT, {.i64 = DEFAULT }, 0, UINT64_MAX, A|D, "request_channel_layout"},
+~                                                                                                                  ^~~~~~~~~~
+/usr/local/lib/android/sdk/ndk/26.1.10909125/toolchains/llvm/prebuilt/linux-x86_64/bin/../sysroot/usr/include/stdint.h:193:27: note: expanded from macro 'UINT64_MAX'
+#define UINT64_MAX       (UINT64_C(18446744073709551615))
+                          ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/usr/local/lib/android/sdk/ndk/26.1.10909125/toolchains/llvm/prebuilt/linux-x86_64/bin/../sysroot/usr/include/stdint.h:142:27: note: expanded from macro 'UINT64_C'
+#  define UINT64_C(c)     c ## UL
+                          ^~~~~~~
+<scratch space>:29:1: note: expanded from here
+18446744073709551615UL
+^~~~~~~~~~~~~~~~~~~~~~
+In file included from libavcodec/options.c:38:
+libavcodec/options_table.h:272:100: warning: implicit conversion from 'unsigned long' to 'double' changes value from 18446744073709551615 to 18446744073709551616 [-Wimplicit-const-int-float-conversion]
+{"channel_layout", NULL, OFFSET(channel_layout), AV_OPT_TYPE_CHANNEL_LAYOUT, {.i64 = DEFAULT }, 0, UINT64_MAX, A|E|D, "channel_layout"},
+~                                                                                                  ^~~~~~~~~~
+/usr/local/lib/android/sdk/ndk/26.1.10909125/toolchains/llvm/prebuilt/linux-x86_64/bin/../sysroot/usr/include/stdint.h:193:27: note: expanded from macro 'UINT64_MAX'
+#define UINT64_MAX       (UINT64_C(18446744073709551615))
+                          ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/usr/local/lib/android/sdk/ndk/26.1.10909125/toolchains/llvm/prebuilt/linux-x86_64/bin/../sysroot/usr/include/stdint.h:142:27: note: expanded from macro 'UINT64_C'
+#  define UINT64_C(c)     c ## UL
+                          ^~~~~~~
+<scratch space>:28:1: note: expanded from here
+18446744073709551615UL
+^~~~~~~~~~~~~~~~~~~~~~
+In file included from libavcodec/options.c:38:
+libavcodec/options_table.h:48:110: warning: implicit conversion from 'long' to 'double' changes value from 9223372036854775807 to 9223372036854775808 [-Wimplicit-const-int-float-conversion]
+{"b", "set bitrate (in bits/s)", OFFSET(bit_rate), AV_OPT_TYPE_INT64, {.i64 = AV_CODEC_DEFAULT_BITRATE }, 0, INT64_MAX, A|V|E},
+~                                                                                                            ^~~~~~~~~
+/usr/local/lib/android/sdk/ndk/26.1.10909125/toolchains/llvm/prebuilt/linux-x86_64/bin/../sysroot/usr/include/stdint.h:188:27: note: expanded from macro 'INT64_MAX'
+#define INT64_MAX        (INT64_C(9223372036854775807))
+                          ^~~~~~~~~~~~~~~~~~~~~~~~~~~~
+CC	libavcodec/parser.o
+/usr/local/lib/android/sdk/ndk/26.1.10909125/toolchains/llvm/prebuilt/linux-x86_64/bin/../sysroot/usr/include/stdint.h:141:27: note: expanded from macro 'INT64_C'
+#  define INT64_C(c)      c ## L
+                          ^~~~~~
+<scratch space>:27:1: note: expanded from here
+9223372036854775807L
+^~~~~~~~~~~~~~~~~~~~
+3 warnings generated.
+CC	libavcodec/parsers.o
+CC	libavcodec/profiles.o
+CC	libavcodec/pthread.o
+CC	libavcodec/pthread_frame.o
+CC	libavcodec/pthread_slice.o
+CC	libavcodec/qsv_api.o
+CC	libavcodec/raw.o
+CC	libavcodec/simple_idct.o
+CC	libavcodec/synth_filter.o
+CC	libavcodec/utils.o
+CC	libavcodec/version.o
+CC	libavcodec/vlc.o
+CC	libavcodec/vorbis_parser.o
+CC	libavcodec/xiph.o
+GEN	libavcodec/libavcodec.pc
+CC	libswresample/aarch64/audio_convert_init.o
+AS	libswresample/aarch64/audio_convert_neon.o
+AS	libswresample/aarch64/resample.o
+CC	libswresample/aarch64/resample_init.o
+CC	libswresample/audioconvert.o
+CC	libswresample/dither.o
+CC	libswresample/options.o
+libswresample/options.c:132:144: warning: implicit conversion from 'long' to 'double' changes value from 9223372036854775807 to 9223372036854775808 [-Wimplicit-const-int-float-conversion]
+                                                        , OFFSET(firstpts_in_samples), AV_OPT_TYPE_INT64 ,{.i64=AV_NOPTS_VALUE    }, INT64_MIN,INT64_MAX, PARAM },
+                                                                                                                                               ^~~~~~~~~
+CC	libswresample/rematrix.o
+/usr/local/lib/android/sdk/ndk/26.1.10909125/toolchains/llvm/prebuilt/linux-x86_64/bin/../sysroot/usr/include/stdint.h:188:27: note: expanded from macro 'INT64_MAX'
+CC	libswresample/resample.o
+#define INT64_MAX        (INT64_C(9223372036854775807))
+                          ^~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/usr/local/lib/android/sdk/ndk/26.1.10909125/toolchains/llvm/prebuilt/linux-x86_64/bin/../sysroot/usr/include/stdint.h:141:27: note: expanded from macro 'INT64_C'
+#  define INT64_C(c)      c ## L
+                          ^~~~~~
+<scratch space>:33:1: note: expanded from here
+9223372036854775807L
+^~~~~~~~~~~~~~~~~~~~
+libswresample/options.c:70:145: warning: implicit conversion from 'long' to 'double' changes value from 9223372036854775807 to 9223372036854775808 [-Wimplicit-const-int-float-conversion]
+                                                          OFFSET(user_out_ch_layout), AV_OPT_TYPE_CHANNEL_LAYOUT, {.i64=0         }, INT64_MIN, INT64_MAX, PARAM|DEPREC, "channel_layout"},
+                                                                                                                                                ^~~~~~~~~
+/usr/local/lib/android/sdk/ndk/26.1.10909125/toolchains/llvm/prebuilt/linux-x86_64/bin/../sysroot/usr/include/stdint.h:188:27: note: expanded from macro 'INT64_MAX'
+#define INT64_MAX        (INT64_C(9223372036854775807))
+                          ^~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/usr/local/lib/android/sdk/ndk/26.1.10909125/toolchains/llvm/prebuilt/linux-x86_64/bin/../sysroot/usr/include/stdint.h:141:27: note: expanded from macro 'INT64_C'
+#  define INT64_C(c)      c ## L
+                          ^~~~~~
+<scratch space>:30:1: note: expanded from here
+9223372036854775807L
+^~~~~~~~~~~~~~~~~~~~
+libswresample/options.c:68:145: warning: implicit conversion from 'long' to 'double' changes value from 9223372036854775807 to 9223372036854775808 [-Wimplicit-const-int-float-conversion]
+                                                          OFFSET(user_out_ch_layout), AV_OPT_TYPE_CHANNEL_LAYOUT, {.i64=0         }, INT64_MIN, INT64_MAX, PARAM|DEPREC, "channel_layout"},
+                                                                                                                                                ^~~~~~~~~
+/usr/local/lib/android/sdk/ndk/26.1.10909125/toolchains/llvm/prebuilt/linux-x86_64/bin/../sysroot/usr/include/stdint.h:188:27: note: expanded from macro 'INT64_MAX'
+#define INT64_MAX        (INT64_C(9223372036854775807))
+                          ^~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/usr/local/lib/android/sdk/ndk/26.1.10909125/toolchains/llvm/prebuilt/linux-x86_64/bin/../sysroot/usr/include/stdint.h:141:27: note: expanded from macro 'INT64_C'
+#  define INT64_C(c)      c ## L
+                          ^~~~~~
+<scratch space>:28:1: note: expanded from here
+9223372036854775807L
+^~~~~~~~~~~~~~~~~~~~
+libswresample/options.c:66:145: warning: implicit conversion from 'long' to 'double' changes value from 9223372036854775807 to 9223372036854775808 [-Wimplicit-const-int-float-conversion]
+                                                          OFFSET(user_in_ch_layout), AV_OPT_TYPE_CHANNEL_LAYOUT, {.i64=0          }, INT64_MIN, INT64_MAX, PARAM|DEPREC, "channel_layout"},
+                                                                                                                                                ^~~~~~~~~
+/usr/local/lib/android/sdk/ndk/26.1.10909125/toolchains/llvm/prebuilt/linux-x86_64/bin/../sysroot/usr/include/stdint.h:188:27: note: expanded from macro 'INT64_MAX'
+#define INT64_MAX        (INT64_C(9223372036854775807))
+                          ^~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/usr/local/lib/android/sdk/ndk/26.1.10909125/toolchains/llvm/prebuilt/linux-x86_64/bin/../sysroot/usr/include/stdint.h:141:27: note: expanded from macro 'INT64_C'
+#  define INT64_C(c)      c ## L
+                          ^~~~~~
+<scratch space>:26:1: note: expanded from here
+9223372036854775807L
+^~~~~~~~~~~~~~~~~~~~
+libswresample/options.c:64:145: warning: implicit conversion from 'long' to 'double' changes value from 9223372036854775807 to 9223372036854775808 [-Wimplicit-const-int-float-conversion]
+                                                          OFFSET(user_in_ch_layout), AV_OPT_TYPE_CHANNEL_LAYOUT, {.i64=0          }, INT64_MIN, INT64_MAX, PARAM|DEPREC, "channel_layout"},
+                                                                                                                                                ^~~~~~~~~
+/usr/local/lib/android/sdk/ndk/26.1.10909125/toolchains/llvm/prebuilt/linux-x86_64/bin/../sysroot/usr/include/stdint.h:188:27: note: expanded from macro 'INT64_MAX'
+#define INT64_MAX        (INT64_C(9223372036854775807))
+                          ^~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/usr/local/lib/android/sdk/ndk/26.1.10909125/toolchains/llvm/prebuilt/linux-x86_64/bin/../sysroot/usr/include/stdint.h:141:27: note: expanded from macro 'INT64_C'
+#  define INT64_C(c)      c ## L
+                          ^~~~~~
+<scratch space>:24:1: note: expanded from here
+9223372036854775807L
+^~~~~~~~~~~~~~~~~~~~
+5 warnings generated.
+CC	libswresample/resample_dsp.o
+CC	libswresample/swresample.o
+CC	libswresample/swresample_frame.o
+CC	libswresample/version.o
+GEN	libswresample/libswresample.pc
+CC	libavutil/../compat/strtod.o
+CC	libavutil/aarch64/cpu.o
+CC	libavutil/aarch64/float_dsp_init.o
+AS	libavutil/aarch64/float_dsp_neon.o
+CC	libavutil/aarch64/tx_float_init.o
+AS	libavutil/aarch64/tx_float_neon.o
+CC	libavutil/adler32.o
+CC	libavutil/aes.o
+CC	libavutil/aes_ctr.o
+CC	libavutil/ambient_viewing_environment.o
+CC	libavutil/audio_fifo.o
+CC	libavutil/avsscanf.o
+CC	libavutil/avstring.o
+CC	libavutil/base64.o
+CC	libavutil/blowfish.o
+CC	libavutil/bprint.o
+CC	libavutil/buffer.o
+CC	libavutil/camellia.o
+CC	libavutil/cast5.o
+CC	libavutil/channel_layout.o
+CC	libavutil/cpu.o
+CC	libavutil/crc.o
+libavutil/cpu.c:116:76: warning: implicit conversion from 'long' to 'double' changes value from 9223372036854775807 to 9223372036854775808 [-Wimplicit-const-int-float-conversion]
+        { "flags"   , NULL, 0, AV_OPT_TYPE_FLAGS, { .i64 = 0 }, INT64_MIN, INT64_MAX, .unit = "flags" },
+        ~                                                                  ^~~~~~~~~
+/usr/local/lib/android/sdk/ndk/26.1.10909125/toolchains/llvm/prebuilt/linux-x86_64/bin/../sysroot/usr/include/stdint.h:188:27: note: expanded from macro 'INT64_MAX'
+#define INT64_MAX        (INT64_C(9223372036854775807))
+CC	libavutil/csp.o
+                          ^~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/usr/local/lib/android/sdk/ndk/26.1.10909125/toolchains/llvm/prebuilt/linux-x86_64/bin/../sysroot/usr/include/stdint.h:141:27: note: expanded from macro 'INT64_C'
+#  define INT64_C(c)      c ## L
+CC	libavutil/des.o
+                          ^~~~~~
+<scratch space>:28:1: note: expanded from here
+9223372036854775807L
+^~~~~~~~~~~~~~~~~~~~
+1 warning generated.
+CC	libavutil/detection_bbox.o
+CC	libavutil/dict.o
+CC	libavutil/display.o
+CC	libavutil/dovi_meta.o
+CC	libavutil/downmix_info.o
+CC	libavutil/encryption_info.o
+CC	libavutil/error.o
+CC	libavutil/eval.o
+CC	libavutil/fifo.o
+CC	libavutil/file.o
+libavutil/eval.c:237:41: warning: implicit conversion from 'unsigned long' to 'double' changes value from 18446744073709551615 to 18446744073709551616 [-Wimplicit-const-int-float-conversion]
+            return e->value * (r * (1.0/UINT64_MAX));
+                                       ~^~~~~~~~~~
+/usr/local/lib/android/sdk/ndk/26.1.10909125/toolchains/llvm/prebuilt/linux-x86_64/bin/../sysroot/usr/include/stdint.h:193:27: note: expanded from macro 'UINT64_MAX'
+#define UINT64_MAX       (UINT64_C(18446744073709551615))
+                          ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/usr/local/lib/android/sdk/ndk/26.1.10909125/toolchains/llvm/prebuilt/linux-x86_64/bin/../sysroot/usr/include/stdint.h:142:27: note: expanded from macro 'UINT64_C'
+#  define UINT64_C(c)     c ## UL
+                          ^~~~~~~
+<scratch space>:23:1: note: expanded from here
+18446744073709551615UL
+^~~~~~~~~~~~~~~~~~~~~~
+CC	libavutil/file_open.o
+CC	libavutil/film_grain_params.o
+CC	libavutil/fixed_dsp.o
+CC	libavutil/float_dsp.o
+1 warning generated.
+CC	libavutil/frame.o
+CC	libavutil/hash.o
+CC	libavutil/hdr_dynamic_metadata.o
+CC	libavutil/hdr_dynamic_vivid_metadata.o
+CC	libavutil/hmac.o
+CC	libavutil/hwcontext.o
+CC	libavutil/hwcontext_stub.o
+CC	libavutil/imgutils.o
+CC	libavutil/integer.o
+CC	libavutil/intmath.o
+CC	libavutil/lfg.o
+CC	libavutil/lls.o
+CC	libavutil/log.o
+CC	libavutil/log2_tab.o
+CC	libavutil/lzo.o
+CC	libavutil/mastering_display_metadata.o
+CC	libavutil/mathematics.o
+CC	libavutil/md5.o
+CC	libavutil/mem.o
+CC	libavutil/murmur3.o
+CC	libavutil/opt.o
+CC	libavutil/parseutils.o
+CC	libavutil/pixdesc.o
+CC	libavutil/pixelutils.o
+CC	libavutil/random_seed.o
+CC	libavutil/rational.o
+CC	libavutil/rc4.o
+CC	libavutil/reverse.o
+CC	libavutil/ripemd.o
+CC	libavutil/samplefmt.o
+CC	libavutil/sha.o
+CC	libavutil/sha512.o
+CC	libavutil/slicethread.o
+CC	libavutil/spherical.o
+CC	libavutil/stereo3d.o
+CC	libavutil/tea.o
+CC	libavutil/threadmessage.o
+CC	libavutil/time.o
+CC	libavutil/timecode.o
+CC	libavutil/tree.o
+CC	libavutil/twofish.o
+CC	libavutil/tx.o
+CC	libavutil/tx_double.o
+CC	libavutil/tx_float.o
+CC	libavutil/tx_int32.o
+CC	libavutil/utils.o
+CC	libavutil/uuid.o
+CC	libavutil/version.o
+CC	libavutil/video_enc_params.o
+CC	libavutil/xga_font_data.o
+CC	libavutil/xtea.o
+GEN	libavutil/libavutil.pc
+AR	libavcodec/libavcodec.a
+AR	libswresample/libswresample.a
+AR	libavutil/libavutil.a
+INSTALL	libavcodec/libavcodec.a
+INSTALL	libswresample/libswresample.a
+INSTALL	libavutil/libavutil.a
+==> Building :lib-decoder-ffmpeg:assembleRelease...
+Downloading https://services.gradle.org/distributions/gradle-8.4-all.zip
+....................10%....................20%....................30%.....................40%....................50%....................60%.....................70%....................80%....................90%.....................100%
+
+Welcome to Gradle 8.4!
+
+Here are the highlights of this release:
+ - Compiling and testing with Java 21
+ - Faster Java compilation on Windows
+ - Role focused dependency configurations creation
+
+For more details see https://docs.gradle.org/8.4/release-notes.html
+
+To honour the JVM settings for this build a single-use Daemon process will be forked. For more on this, please refer to https://docs.gradle.org/8.4/userguide/gradle_daemon.html#sec:disabling_the_daemon in the Gradle documentation.
+Daemon will be stopped at the end of the build 
+
+> Configure project :lib-common-ktx
+The Jacoco plugin extension version '0.8.9' is not currently available in the Android Gradle Plugin. Setting the version to 0.8.8
+The Jacoco plugin extension version '0.8.9' is not currently available in the Android Gradle Plugin. Setting the version to 0.8.8
+The Jacoco plugin extension version '0.8.9' is not currently available in the Android Gradle Plugin. Setting the version to 0.8.8
+
+> Configure project :lib-container
+The Jacoco plugin extension version '0.8.9' is not currently available in the Android Gradle Plugin. Setting the version to 0.8.8
+The Jacoco plugin extension version '0.8.9' is not currently available in the Android Gradle Plugin. Setting the version to 0.8.8
+The Jacoco plugin extension version '0.8.9' is not currently available in the Android Gradle Plugin. Setting the version to 0.8.8
+
+> Configure project :lib-database
+The Jacoco plugin extension version '0.8.9' is not currently available in the Android Gradle Plugin. Setting the version to 0.8.8
+The Jacoco plugin extension version '0.8.9' is not currently available in the Android Gradle Plugin. Setting the version to 0.8.8
+The Jacoco plugin extension version '0.8.9' is not currently available in the Android Gradle Plugin. Setting the version to 0.8.8
+
+> Configure project :lib-datasource
+The Jacoco plugin extension version '0.8.9' is not currently available in the Android Gradle Plugin. Setting the version to 0.8.8
+The Jacoco plugin extension version '0.8.9' is not currently available in the Android Gradle Plugin. Setting the version to 0.8.8
+The Jacoco plugin extension version '0.8.9' is not currently available in the Android Gradle Plugin. Setting the version to 0.8.8
+
+> Configure project :lib-decoder
+The Jacoco plugin extension version '0.8.9' is not currently available in the Android Gradle Plugin. Setting the version to 0.8.8
+The Jacoco plugin extension version '0.8.9' is not currently available in the Android Gradle Plugin. Setting the version to 0.8.8
+The Jacoco plugin extension version '0.8.9' is not currently available in the Android Gradle Plugin. Setting the version to 0.8.8
+
+> Configure project :lib-effect
+The Jacoco plugin extension version '0.8.9' is not currently available in the Android Gradle Plugin. Setting the version to 0.8.8
+The Jacoco plugin extension version '0.8.9' is not currently available in the Android Gradle Plugin. Setting the version to 0.8.8
+The Jacoco plugin extension version '0.8.9' is not currently available in the Android Gradle Plugin. Setting the version to 0.8.8
+
+> Configure project :lib-exoplayer
+The Jacoco plugin extension version '0.8.9' is not currently available in the Android Gradle Plugin. Setting the version to 0.8.8
+The Jacoco plugin extension version '0.8.9' is not currently available in the Android Gradle Plugin. Setting the version to 0.8.8
+The Jacoco plugin extension version '0.8.9' is not currently available in the Android Gradle Plugin. Setting the version to 0.8.8
+
+> Configure project :lib-exoplayer-dash
+The Jacoco plugin extension version '0.8.9' is not currently available in the Android Gradle Plugin. Setting the version to 0.8.8
+The Jacoco plugin extension version '0.8.9' is not currently available in the Android Gradle Plugin. Setting the version to 0.8.8
+The Jacoco plugin extension version '0.8.9' is not currently available in the Android Gradle Plugin. Setting the version to 0.8.8
+
+> Configure project :lib-exoplayer-hls
+The Jacoco plugin extension version '0.8.9' is not currently available in the Android Gradle Plugin. Setting the version to 0.8.8
+The Jacoco plugin extension version '0.8.9' is not currently available in the Android Gradle Plugin. Setting the version to 0.8.8
+The Jacoco plugin extension version '0.8.9' is not currently available in the Android Gradle Plugin. Setting the version to 0.8.8
+
+> Configure project :lib-exoplayer-rtsp
+The Jacoco plugin extension version '0.8.9' is not currently available in the Android Gradle Plugin. Setting the version to 0.8.8
+The Jacoco plugin extension version '0.8.9' is not currently available in the Android Gradle Plugin. Setting the version to 0.8.8
+The Jacoco plugin extension version '0.8.9' is not currently available in the Android Gradle Plugin. Setting the version to 0.8.8
+
+> Configure project :lib-exoplayer-smoothstreaming
+The Jacoco plugin extension version '0.8.9' is not currently available in the Android Gradle Plugin. Setting the version to 0.8.8
+The Jacoco plugin extension version '0.8.9' is not currently available in the Android Gradle Plugin. Setting the version to 0.8.8
+The Jacoco plugin extension version '0.8.9' is not currently available in the Android Gradle Plugin. Setting the version to 0.8.8
+
+> Configure project :lib-extractor
+The Jacoco plugin extension version '0.8.9' is not currently available in the Android Gradle Plugin. Setting the version to 0.8.8
+The Jacoco plugin extension version '0.8.9' is not currently available in the Android Gradle Plugin. Setting the version to 0.8.8
+The Jacoco plugin extension version '0.8.9' is not currently available in the Android Gradle Plugin. Setting the version to 0.8.8
+
+> Configure project :lib-muxer
+The Jacoco plugin extension version '0.8.9' is not currently available in the Android Gradle Plugin. Setting the version to 0.8.8
+The Jacoco plugin extension version '0.8.9' is not currently available in the Android Gradle Plugin. Setting the version to 0.8.8
+The Jacoco plugin extension version '0.8.9' is not currently available in the Android Gradle Plugin. Setting the version to 0.8.8
+
+> Configure project :lib-session
+The Jacoco plugin extension version '0.8.9' is not currently available in the Android Gradle Plugin. Setting the version to 0.8.8
+The Jacoco plugin extension version '0.8.9' is not currently available in the Android Gradle Plugin. Setting the version to 0.8.8
+The Jacoco plugin extension version '0.8.9' is not currently available in the Android Gradle Plugin. Setting the version to 0.8.8
+
+> Configure project :lib-transformer
+The Jacoco plugin extension version '0.8.9' is not currently available in the Android Gradle Plugin. Setting the version to 0.8.8
+The Jacoco plugin extension version '0.8.9' is not currently available in the Android Gradle Plugin. Setting the version to 0.8.8
+The Jacoco plugin extension version '0.8.9' is not currently available in the Android Gradle Plugin. Setting the version to 0.8.8
+
+> Configure project :lib-ui
+The Jacoco plugin extension version '0.8.9' is not currently available in the Android Gradle Plugin. Setting the version to 0.8.8
+The Jacoco plugin extension version '0.8.9' is not currently available in the Android Gradle Plugin. Setting the version to 0.8.8
+The Jacoco plugin extension version '0.8.9' is not currently available in the Android Gradle Plugin. Setting the version to 0.8.8
+
+> Configure project :lib-common
+The Jacoco plugin extension version '0.8.9' is not currently available in the Android Gradle Plugin. Setting the version to 0.8.8
+The Jacoco plugin extension version '0.8.9' is not currently available in the Android Gradle Plugin. Setting the version to 0.8.8
+The Jacoco plugin extension version '0.8.9' is not currently available in the Android Gradle Plugin. Setting the version to 0.8.8
+Warning: SDK processing. This version only understands SDK XML versions up to 3 but an SDK XML file of version 4 was encountered. This can happen if you use versions of Android Studio and the command-line tools that were released at different times.
+WARNING: We recommend using a newer Android Gradle plugin to use compileSdk = 35
+
+This Android Gradle plugin (8.3.2) was tested up to compileSdk = 34.
+
+You are strongly encouraged to update your project to use a newer
+Android Gradle plugin that has been tested with compileSdk = 35.
+
+If you are already using the latest version of the Android Gradle plugin,
+you may need to wait until a newer version with support for compileSdk = 35 is available.
+
+To suppress this warning, add/update
+    android.suppressUnsupportedCompileSdk=35
+to this project's gradle.properties.
+
+> Task :lib-decoder-ffmpeg:preBuild UP-TO-DATE
+> Task :lib-decoder-ffmpeg:preReleaseBuild UP-TO-DATE
+> Task :lib-decoder-ffmpeg:configureCMakeRelWithDebInfo[arm64-v8a]
+
+> Task :lib-decoder-ffmpeg:buildCMakeRelWithDebInfo[arm64-v8a] FAILED
+C/C++: ninja: Entering directory `/home/runner/work/Cinevault-Tv-Updates/Cinevault-Tv-Updates/.ffmpeg-build/media3/libraries/decoder_ffmpeg/.cxx/RelWithDebInfo/q4z4u1l1/arm64-v8a'
+C/C++: : && /usr/local/lib/android/sdk/ndk/26.1.10909125/toolchains/llvm/prebuilt/linux-x86_64/bin/clang++ --target=aarch64-none-linux-android21 --sysroot=/usr/local/lib/android/sdk/ndk/26.1.10909125/toolchains/llvm/prebuilt/linux-x86_64/sysroot -fPIC -g -DANDROID -fdata-sections -ffunction-sections -funwind-tables -fstack-protector-strong -no-canonical-prefixes -D_FORTIFY_SOURCE=2 -Wformat -Werror=format-security   -O2 -g -DNDEBUG  -static-libstdc++ -Wl,--build-id=sha1 -Wl,--no-rosegment -Wl,--no-undefined-version -Wl,--fatal-warnings -Wl,--no-undefined -Qunused-arguments  -Wl,--gc-sections   -Wl,-Bsymbolic -Wl,-z,max-page-size=16384 -shared -Wl,-soname,libffmpegJNI.so -o /home/runner/work/Cinevault-Tv-Updates/Cinevault-Tv-Updates/.ffmpeg-build/media3/libraries/decoder_ffmpeg/buildout/intermediates/cxx/RelWithDebInfo/q4z4u1l1/obj/arm64-v8a/libffmpegJNI.so CMakeFiles/ffmpegJNI.dir/ffmpeg_jni.cc.o  -landroid  /home/runner/work/Cinevault-Tv-Updates/Cinevault-Tv-Updates/.ffmpeg-build/media3/libraries/decoder_ffmpeg/src/main/jni/ffmpeg/android-libs/arm64-v8a/libswresample.a  /home/runner/work/Cinevault-Tv-Updates/Cinevault-Tv-Updates/.ffmpeg-build/media3/libraries/decoder_ffmpeg/src/main/jni/ffmpeg/android-libs/arm64-v8a/libavcodec.a  /home/runner/work/Cinevault-Tv-Updates/Cinevault-Tv-Updates/.ffmpeg-build/media3/libraries/decoder_ffmpeg/src/main/jni/ffmpeg/android-libs/arm64-v8a/libavutil.a  /usr/local/lib/android/sdk/ndk/26.1.10909125/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/21/liblog.so  -latomic -lm && :
+C/C++: ld.lld: error: undefined symbol: stderr
+C/C++: >>> referenced by log.c:380 (libavutil/log.c:380)
+C/C++: >>>               log.o:(av_log_default_callback) in archive /home/runner/work/Cinevault-Tv-Updates/Cinevault-Tv-Updates/.ffmpeg-build/media3/libraries/decoder_ffmpeg/src/main/jni/ffmpeg/android-libs/arm64-v8a/libavutil.a
+C/C++: >>> referenced by log.c:380 (libavutil/log.c:380)
+C/C++: >>>               log.o:(av_log_default_callback) in archive /home/runner/work/Cinevault-Tv-Updates/Cinevault-Tv-Updates/.ffmpeg-build/media3/libraries/decoder_ffmpeg/src/main/jni/ffmpeg/android-libs/arm64-v8a/libavutil.a
+C/C++: >>> referenced by log.c:384 (libavutil/log.c:384)
+C/C++: >>>               log.o:(av_log_default_callback) in archive /home/runner/work/Cinevault-Tv-Updates/Cinevault-Tv-Updates/.ffmpeg-build/media3/libraries/decoder_ffmpeg/src/main/jni/ffmpeg/android-libs/arm64-v8a/libavutil.a
+C/C++: >>> referenced 7 more times
+C/C++: clang++: error: linker command failed with exit code 1 (use -v to see invocation)
+C/C++: ninja: build stopped: subcommand failed.
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':lib-decoder-ffmpeg:buildCMakeRelWithDebInfo[arm64-v8a]'.
+> com.android.ide.common.process.ProcessException: ninja: Entering directory `/home/runner/work/Cinevault-Tv-Updates/Cinevault-Tv-Updates/.ffmpeg-build/media3/libraries/decoder_ffmpeg/.cxx/RelWithDebInfo/q4z4u1l1/arm64-v8a'
+  [1/2] Building CXX object CMakeFiles/ffmpegJNI.dir/ffmpeg_jni.cc.o
+  [2/2] Linking CXX shared library /home/runner/work/Cinevault-Tv-Updates/Cinevault-Tv-Updates/.ffmpeg-build/media3/libraries/decoder_ffmpeg/buildout/intermediates/cxx/RelWithDebInfo/q4z4u1l1/obj/arm64-v8a/libffmpegJNI.so
+  FAILED: /home/runner/work/Cinevault-Tv-Updates/Cinevault-Tv-Updates/.ffmpeg-build/media3/libraries/decoder_ffmpeg/buildout/intermediates/cxx/RelWithDebInfo/q4z4u1l1/obj/arm64-v8a/libffmpegJNI.so 
+  : && /usr/local/lib/android/sdk/ndk/26.1.10909125/toolchains/llvm/prebuilt/linux-x86_64/bin/clang++ --target=aarch64-none-linux-android21 --sysroot=/usr/local/lib/android/sdk/ndk/26.1.10909125/toolchains/llvm/prebuilt/linux-x86_64/sysroot -fPIC -g -DANDROID -fdata-sections -ffunction-sections -funwind-tables -fstack-protector-strong -no-canonical-prefixes -D_
