@@ -927,21 +927,22 @@ fun DetailScreen(
                         // Row 1: year, runtime/seasons, quality badge, audio badge, subtle rating
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                            itemVerticalAlignment = Alignment.CenterVertically
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             if (resolvedYear.isNotEmpty()) {
                                 Text(
                                     text = resolvedYear,
                                     color = CineTextSecondary,
                                     fontSize = 14.sp,
-                                    fontWeight = FontWeight.Medium
+                                    fontWeight = FontWeight.Medium,
+                                    modifier = Modifier.align(Alignment.CenterVertically)
                                 )
                             }
-                            AnimatedVisibility(
+                            androidx.compose.animation.AnimatedVisibility(
                                 visible = resolvedRuntime.isNotEmpty(),
                                 enter = fadeIn(tween(260, easing = FastOutSlowInEasing)),
-                                exit = fadeOut(tween(150))
+                                exit = fadeOut(tween(150)),
+                                modifier = Modifier.align(Alignment.CenterVertically)
                             ) {
                                 Text(
                                     text = resolvedRuntime,
@@ -950,11 +951,15 @@ fun DetailScreen(
                                     fontWeight = FontWeight.Medium
                                 )
                             }
-                            DetailSpecBadge(text = qualityBadge)
+                            DetailSpecBadge(
+                                text = qualityBadge,
+                                modifier = Modifier.align(Alignment.CenterVertically)
+                            )
                             if (audioBadge != null) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    modifier = Modifier.align(Alignment.CenterVertically)
                                 ) {
                                     Icon(
                                         imageVector = Icons.AutoMirrored.Filled.VolumeUp,
@@ -973,7 +978,8 @@ fun DetailScreen(
                             if (resolvedRating != null) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                    modifier = Modifier.align(Alignment.CenterVertically)
                                 ) {
                                     Icon(
                                         imageVector = Icons.Default.Star,
@@ -999,13 +1005,13 @@ fun DetailScreen(
                         ) {
                             FlowRow(
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp),
-                                itemVerticalAlignment = Alignment.CenterVertically
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 if (resolvedCert != null) {
                                     DetailSpecBadge(
                                         text = resolvedCert.uppercase(Locale.US),
-                                        highlighted = true
+                                        highlighted = true,
+                                        modifier = Modifier.align(Alignment.CenterVertically)
                                     )
                                 }
                                 if (contentWarnings.isNotEmpty()) {
@@ -1013,7 +1019,8 @@ fun DetailScreen(
                                         text = contentWarnings.joinToString(", "),
                                         color = CineTextPrimary.copy(alpha = 0.90f),
                                         fontSize = 13.sp,
-                                        lineHeight = 18.sp
+                                        lineHeight = 18.sp,
+                                        modifier = Modifier.align(Alignment.CenterVertically)
                                     )
                                 }
                             }
@@ -1120,14 +1127,14 @@ fun DetailScreen(
                             }
                             FlowRow(
                                 horizontalArrangement = Arrangement.Start,
-                                verticalArrangement = Arrangement.spacedBy(1.dp),
-                                itemVerticalAlignment = Alignment.CenterVertically
+                                verticalArrangement = Arrangement.spacedBy(1.dp)
                             ) {
                                 Text(
                                     text = "Cast: ",
                                     color = CineTextSecondary,
                                     fontSize = 13.sp,
-                                    lineHeight = 19.sp
+                                    lineHeight = 19.sp,
+                                    modifier = Modifier.align(Alignment.CenterVertically)
                                 )
                                 visibleActors.forEachIndexed { idx, member ->
                                     val needsComma = idx < visibleActors.lastIndex || showCastMoreButton
@@ -1137,7 +1144,8 @@ fun DetailScreen(
                                         fontSize = 13.sp,
                                         lineHeight = 19.sp,
                                         maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.align(Alignment.CenterVertically)
                                     )
                                 }
                                 if (showCastMoreButton) {
@@ -1149,6 +1157,7 @@ fun DetailScreen(
                                         text = if (isCastExpanded) "less" else "more",
                                         onClick = { isCastExpanded = !isCastExpanded },
                                         modifier = Modifier
+                                            .align(Alignment.CenterVertically)
                                             .focusRequester(castMoreFocusRequester)
                                             .focusProperties {
                                                 up = if (isTwoColumn) {
@@ -1589,7 +1598,8 @@ private fun DetailHeroCircleButton(
 @Composable
 private fun DetailSpecBadge(
     text: String,
-    highlighted: Boolean = false
+    highlighted: Boolean = false,
+    modifier: Modifier = Modifier
 ) {
     Text(
         text = text,
@@ -1597,7 +1607,7 @@ private fun DetailSpecBadge(
         fontSize = if (highlighted) 11.sp else 10.sp,
         fontWeight = FontWeight.SemiBold,
         maxLines = 1,
-        modifier = Modifier
+        modifier = modifier
             .clip(RoundedCornerShape(3.dp))
             .border(
                 width = 1.dp,

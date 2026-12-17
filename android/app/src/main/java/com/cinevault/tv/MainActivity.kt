@@ -8,7 +8,6 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionLayout
@@ -578,7 +577,7 @@ fun CineVaultTVRoot(
                             }
                         }
 
-                        AnimatedVisibility(
+                        androidx.compose.animation.AnimatedVisibility(
                             visible = overlayDetailRoute != null,
                             enter = fadeIn(tween(240, easing = FastOutSlowInEasing)),
                             exit = fadeOut(tween(180, easing = FastOutSlowInEasing)),
