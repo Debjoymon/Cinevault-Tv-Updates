@@ -13,8 +13,9 @@ class NetworkMonitor(context: Context) {
     private val connectivityManager =
         context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
 
-    private val _isConnected = MutableStateFlow(checkCurrentConnectivity())
+    private val _isConnected = MutableStateFlow(true)
     val isConnected: StateFlow<Boolean> = _isConnected.asStateFlow()
+    private var started = false
 
     private val callback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) {
@@ -33,13 +34,15 @@ class NetworkMonitor(context: Context) {
     }
 
     fun start() {
+        if (started) return
+        started = true
+        _isConnected.value = checkCurrentConnectivity()
         val request = NetworkRequest.Builder()
             .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
             .build()
         runCatching {
             connectivityManager.registerNetworkCallback(request, callback)
         }
-        _isConnected.value = checkCurrentConnectivity()
     }
 
     fun isMeteredOrDataSaver(): Boolean {

@@ -5,12 +5,10 @@ package com.cinevault.tv.ui.screens
 import android.view.ViewGroup
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.ExperimentalSharedTransitionApi
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.MutableTransitionState
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -60,7 +58,6 @@ import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.ThumbUp
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.outlined.ThumbUp
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
@@ -119,6 +116,7 @@ import coil.compose.AsyncImagePainter
 import coil.compose.rememberAsyncImagePainter
 import coil.request.CachePolicy
 import coil.request.ImageRequest
+import coil.size.Scale
 import com.cinevault.tv.CineVaultApplication
 import com.cinevault.tv.LocalActiveSharedCardKey
 import com.cinevault.tv.LocalAnimatedVisibilityScope
@@ -148,7 +146,11 @@ import com.cinevault.tv.ui.theme.CineSurface
 import com.cinevault.tv.ui.theme.CineTextPrimary
 import com.cinevault.tv.ui.theme.CineTextSecondary
 import com.cinevault.tv.ui.theme.LocalAppLayoutMode
+import com.cinevault.tv.util.PerfLogger
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicLong
@@ -180,14 +182,14 @@ fun DetailScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
 
-    val entries by store.entries.collectAsState()
-    val continueWatching by store.continueWatching.collectAsState()
     val autoplayPreviews by layoutStore.autoplayPreviews.collectAsState()
     val isMuted by layoutStore.trailerMuted.collectAsState()
     val networkConnected by app.networkMonitor.isConnected.collectAsState()
 
     val localTrailerPlayerHolder = if (sharedTrailerPlayerHolder == null) {
-        remember(context.applicationContext) { TrailerPreviewPlayerHolder(context.applicationContext) }
+        remember(context.applicationContext) {
+            TrailerPreviewPlayerHolder(context.applicationContext) { app.baseOkHttpClient }
+        }
     } else {
         null
     }
@@ -221,6 +223,7 @@ fun DetailScreen(
     var recs by remember(uniqueMediaKey) {
         mutableStateOf(tmdb.cachedRecommendations(item.id, item.resolvedMediaType).orEmpty())
     }
+    var isRecsLoaded by remember(uniqueMediaKey) { mutableStateOf(recs.isNotEmpty()) }
     var isDetailLoaded by remember(uniqueMediaKey) {
         mutableStateOf(initialMovieBundle != null || initialTVBundle != null)
     }
@@ -239,11 +242,21 @@ fun DetailScreen(
     var isLaunchingWatch by remember(uniqueMediaKey) { mutableStateOf(false) }
 
     val entryKey = store.keyFor(item)
-    val currentEntry = entries[entryKey]
     val targetTypeStr = if (isTV) "tv" else "movie"
-    val activeProgress = remember(continueWatching, item.id, targetTypeStr) {
-        continueWatching.firstOrNull { it.tmdbId == item.id && it.mediaType == targetTypeStr }
-    }
+    val currentEntryState = remember(store, entryKey) {
+        store.entries.map { it[entryKey] }.distinctUntilChanged()
+    }.collectAsState(initial = store.entryFor(item))
+    val currentEntry = currentEntryState.value
+    val activeProgressState = remember(store, item.id, targetTypeStr) {
+        store.continueWatching
+            .map { list -> list.firstOrNull { it.tmdbId == item.id && it.mediaType == targetTypeStr } }
+            .distinctUntilChanged()
+    }.collectAsState(
+        initial = store.continueWatching.value.firstOrNull {
+            it.tmdbId == item.id && it.mediaType == targetTypeStr
+        }
+    )
+    val activeProgress = activeProgressState.value
     val isPartlyWatched = activeProgress != null && activeProgress.progressFraction in 0.02..0.92
 
     val detailListState = rememberLazyListState()
@@ -286,20 +299,35 @@ fun DetailScreen(
                 episodes = runCatching { tmdb.fetchSeasonEpisodes(item.id, firstSeason) }.getOrDefault(emptyList())
                 loadingEpisodes = false
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             loadError = e.localizedMessage ?: "Failed to load details."
         }
         isDetailLoaded = true
     }
 
+    LaunchedEffect(uniqueMediaKey, isDetailLoaded) {
+        withFrameNanos { }
+        PerfLogger.markDetailsVisible(item.id, item.resolvedMediaType.rawValue, loaded = isDetailLoaded)
+    }
+
     // Lazily load "More Like This" after the page appears
     LaunchedEffect(uniqueMediaKey, reloadNonce) {
-        if (recs.isNotEmpty() && reloadNonce == 0) return@LaunchedEffect
+        if (recs.isNotEmpty() && reloadNonce == 0) {
+            isRecsLoaded = true
+            return@LaunchedEffect
+        }
+        isRecsLoaded = false
         withFrameNanos { }
         delay(140L)
-        val fetched = tmdb.fetchRecommendations(item.id, item.resolvedMediaType)
-        if (fetched.isNotEmpty() || reloadNonce > 0) {
-            recs = fetched
+        try {
+            val fetched = tmdb.fetchRecommendations(item.id, item.resolvedMediaType)
+            if (fetched.isNotEmpty() || reloadNonce > 0) {
+                recs = fetched
+            }
+        } finally {
+            isRecsLoaded = true
         }
     }
 
@@ -388,7 +416,7 @@ fun DetailScreen(
 
     val resolvedTitle = movieDetail?.title ?: showDetail?.name ?: item.displayTitle
     val resolvedOverview = (movieDetail?.overview ?: showDetail?.overview ?: item.overview)?.trim()?.takeIf { it.isNotEmpty() }
-    val resolvedArt = movieDetail?.backdropURL ?: showDetail?.backdropURL ?: item.backdropURL ?: item.posterURL
+    val resolvedArt = movieDetail?.cardBackdropURL ?: showDetail?.cardBackdropURL ?: item.cardBackdropURL ?: item.cardPosterURL
     val resolvedLogo = movieDetail?.logoURL ?: showDetail?.logoURL
     val resolvedYear = movieDetail?.year ?: showDetail?.year ?: item.year
     val resolvedRuntime = movieDetail?.formattedRuntime?.takeIf { it.isNotEmpty() }
@@ -559,7 +587,7 @@ fun DetailScreen(
             activePlayerKey == detailCardKey
         val isVideoShowing = shouldAttachVideo && isVideoReady && !isScrolledPastHero && canAutoplayTrailer
 
-        val videoAlpha by animateFloatAsState(
+        val videoAlphaState = animateFloatAsState(
             targetValue = if (isVideoShowing) 1f else 0f,
             animationSpec = tween(durationMillis = 380, easing = FastOutSlowInEasing),
             label = "detailHeroVideoAlpha"
@@ -585,7 +613,8 @@ fun DetailScreen(
                     .crossfade(true)
                     .memoryCachePolicy(CachePolicy.ENABLED)
                     .diskCachePolicy(CachePolicy.ENABLED)
-                    .size(1280, 720)
+                    .size(780, 439)
+                    .scale(Scale.FILL)
                     .build()
             }
         }
@@ -673,7 +702,7 @@ fun DetailScreen(
                                     modifier = Modifier
                                         .matchParentSize()
                                         .focusProperties { canFocus = false }
-                                        .graphicsLayer { alpha = videoAlpha }
+                                        .graphicsLayer { alpha = videoAlphaState.value }
                                 )
                             }
                             is TrailerSource.YouTube -> {
@@ -689,7 +718,7 @@ fun DetailScreen(
                                     modifier = Modifier
                                         .matchParentSize()
                                         .focusProperties { canFocus = false }
-                                        .graphicsLayer { alpha = videoAlpha }
+                                        .graphicsLayer { alpha = videoAlphaState.value }
                                 )
                             }
                         }
@@ -775,7 +804,7 @@ fun DetailScreen(
                             if (logoRequest != null) {
                                 val logoPainter = rememberAsyncImagePainter(model = logoRequest)
                                 val isLogoReady = logoPainter.state is AsyncImagePainter.State.Success
-                                val logoAlpha by animateFloatAsState(
+                                val logoAlphaState = animateFloatAsState(
                                     targetValue = if (isLogoReady) 1f else 0f,
                                     animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing),
                                     label = "detailLogoAlpha"
@@ -792,7 +821,7 @@ fun DetailScreen(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .heightIn(max = (heroHeight * 0.38f).coerceIn(54.dp, 104.dp))
-                                            .graphicsLayer { alpha = logoAlpha }
+                                            .graphicsLayer { alpha = logoAlphaState.value }
                                     )
                                 }
                             } else {
@@ -1070,6 +1099,31 @@ fun DetailScreen(
                                         }
                                 )
                             }
+                        } else if (!isDetailLoaded && loadError == null) {
+                            Spacer(modifier = Modifier.height(12.dp))
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth(0.95f)
+                                        .height(13.dp)
+                                        .clip(RoundedCornerShape(4.dp))
+                                        .background(CineSurface)
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth(0.86f)
+                                        .height(13.dp)
+                                        .clip(RoundedCornerShape(4.dp))
+                                        .background(CineCard)
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth(0.64f)
+                                        .height(13.dp)
+                                        .clip(RoundedCornerShape(4.dp))
+                                        .background(CineCard)
+                                )
+                            }
                         }
 
                         // Inline error/retry if network failed with no cached metadata
@@ -1117,6 +1171,34 @@ fun DetailScreen(
                             animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing)
                         )
                     ) {
+                        if (!isDetailLoaded && loadError == null && cast.isEmpty()) {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth(0.85f)
+                                        .height(12.dp)
+                                        .clip(RoundedCornerShape(4.dp))
+                                        .background(CineSurface)
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth(0.62f)
+                                        .height(12.dp)
+                                        .clip(RoundedCornerShape(4.dp))
+                                        .background(CineCard)
+                                )
+                                if (resolvedGenres.isEmpty()) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth(0.72f)
+                                            .height(12.dp)
+                                            .clip(RoundedCornerShape(4.dp))
+                                            .background(CineCard)
+                                    )
+                                }
+                            }
+                        }
+
                         AnimatedVisibility(
                             visible = cast.isNotEmpty(),
                             enter = fadeIn(tween(300, easing = FastOutSlowInEasing)),
@@ -1297,16 +1379,35 @@ fun DetailScreen(
                             }
 
                             if (loadingEpisodes) {
-                                Box(
+                                val epSkeletonWidth = if (isCompactPhone) 210.dp else 256.dp
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(if (isCompactPhone) 12.dp else 16.dp),
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(horizontal = hPad, vertical = 16.dp)
+                                        .clipToBounds()
+                                        .padding(horizontal = hPad, vertical = 6.dp)
                                 ) {
-                                    CircularProgressIndicator(
-                                        color = CineGold,
-                                        strokeWidth = 2.dp,
-                                        modifier = Modifier.size(22.dp)
-                                    )
+                                    repeat(3) {
+                                        Column(
+                                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                                            modifier = Modifier.width(epSkeletonWidth)
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .aspectRatio(16f / 9f)
+                                                    .clip(RoundedCornerShape(12.dp))
+                                                    .background(CineCard)
+                                            )
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxWidth(0.72f)
+                                                    .height(12.dp)
+                                                    .clip(RoundedCornerShape(4.dp))
+                                                    .background(CineSurface)
+                                            )
+                                        }
+                                    }
                                 }
                             } else if (episodes.isNotEmpty()) {
                                 val epCardWidth = if (isCompactPhone) 210.dp else 256.dp
@@ -1449,6 +1550,37 @@ fun DetailScreen(
                         }
                     }
                 }
+            } else if (!isRecsLoaded && loadError == null && item.resolvedMediaType != MediaType.PERSON && tmdb.hasKey) {
+                item(key = "more_like_this_skeleton", contentType = "more_like_this_skeleton") {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(if (isCompactPhone) 12.dp else 16.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = hPad, end = hPad, top = 14.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .width(140.dp)
+                                .height(18.dp)
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(CineSurface)
+                        )
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(if (isCompactPhone) 12.dp else 16.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            repeat(recColumns) {
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .aspectRatio(16f / 9f)
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(CineCard)
+                                )
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -1480,7 +1612,7 @@ private fun DetailPrimaryPlayButton(
     modifier: Modifier = Modifier
 ) {
     var isFocused by remember { mutableStateOf(false) }
-    val scale by animateFloatAsState(
+    val scaleState = animateFloatAsState(
         targetValue = if (isFocused) 1.05f else 1.0f,
         animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing),
         label = "detailPlayScale"
@@ -1492,8 +1624,9 @@ private fun DetailPrimaryPlayButton(
         modifier = modifier
             .zIndex(if (isFocused) 10f else 0f)
             .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
+                val s = scaleState.value
+                scaleX = s
+                scaleY = s
             }
             .drawBehind {
                 if (isFocused) {
@@ -1644,7 +1777,7 @@ private fun DetailInlineItalicToggle(
     modifier: Modifier = Modifier
 ) {
     var isFocused by remember { mutableStateOf(false) }
-    val scale by animateFloatAsState(
+    val scaleState = animateFloatAsState(
         targetValue = if (isFocused) 1.05f else 1.0f,
         animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing),
         label = "detailInlineToggleScale"
@@ -1656,8 +1789,9 @@ private fun DetailInlineItalicToggle(
         modifier = modifier
             .zIndex(if (isFocused) 8f else 0f)
             .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
+                val s = scaleState.value
+                scaleX = s
+                scaleY = s
             }
             .drawBehind {
                 if (isFocused) {
@@ -1707,19 +1841,14 @@ private fun DetailTextToggleButton(
 ) {
     var isFocused by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(4.dp)
-    val borderColor by animateColorAsState(
-        targetValue = if (isFocused) Color.White else CineBorder,
-        animationSpec = tween(durationMillis = 160),
-        label = "detailToggleBorder"
-    )
 
     CineInteractiveSurface(
         onClick = onClick,
         shape = shape,
         containerColor = CineSurface.copy(alpha = 0.65f),
         focusedContainerColor = CineSurface,
-        borderWidth = if (isFocused) 3.dp else 1.dp,
-        borderColor = borderColor,
+        borderWidth = 1.dp,
+        borderColor = CineBorder,
         glowColor = CineGold,
         focusedScale = 1.05f,
         focusedElevation = 10.dp,
@@ -1769,23 +1898,13 @@ private fun MoreLikeThisCardTV(
 
     LaunchedEffect(item.id, item.resolvedMediaType) {
         if (runtimeLabel == null) {
+            delay(220L)
             runtimeLabel = tmdb.fetchRuntimeOrSeasons(item.id, item.resolvedMediaType)
         }
     }
 
     val cardShape = RoundedCornerShape(6.dp)
-    val borderColor by animateColorAsState(
-        targetValue = if (isFocused) Color.White else Color.Transparent,
-        animationSpec = tween(durationMillis = 160),
-        label = "recBorderColor"
-    )
-    val borderWidth by animateDpAsState(
-        targetValue = if (isFocused) 3.dp else 0.dp,
-        animationSpec = tween(durationMillis = 160),
-        label = "recBorderWidth"
-    )
-
-    val artUrl = item.backdropURL ?: item.posterURL
+    val artUrl = item.cardBackdropURL ?: item.cardPosterURL
     val imageRequest = remember(artUrl) {
         artUrl?.let { url ->
             ImageRequest.Builder(context)
@@ -1794,6 +1913,7 @@ private fun MoreLikeThisCardTV(
                 .memoryCachePolicy(CachePolicy.ENABLED)
                 .diskCachePolicy(CachePolicy.ENABLED)
                 .size(520, 292)
+                .scale(Scale.FILL)
                 .build()
         }
     }
@@ -1820,8 +1940,8 @@ private fun MoreLikeThisCardTV(
         shape = cardShape,
         containerColor = CineCard,
         focusedContainerColor = CineSurface,
-        borderWidth = borderWidth,
-        borderColor = borderColor,
+        borderWidth = 0.dp,
+        borderColor = Color.Transparent,
         glowColor = CineGold,
         focusedScale = 1.05f,
         focusedElevation = 16.dp,
@@ -1942,16 +2062,6 @@ private fun EpisodeCardTV(
     val context = LocalContext.current
     var isFocused by remember { mutableStateOf(false) }
     val cardShape = RoundedCornerShape(12.dp)
-    val borderColor by animateColorAsState(
-        targetValue = if (isFocused) Color.White else CineBorder,
-        animationSpec = tween(durationMillis = 160),
-        label = "epBorderColor"
-    )
-    val borderWidth by animateDpAsState(
-        targetValue = if (isFocused) 3.dp else 1.dp,
-        animationSpec = tween(durationMillis = 160),
-        label = "epBorderWidth"
-    )
     val episodeImageRequest = remember(ep.stillURL) {
         ep.stillURL?.let { url ->
             ImageRequest.Builder(context)
@@ -1960,6 +2070,7 @@ private fun EpisodeCardTV(
                 .memoryCachePolicy(CachePolicy.ENABLED)
                 .diskCachePolicy(CachePolicy.ENABLED)
                 .size(520, 292)
+                .scale(Scale.FILL)
                 .build()
         }
     }
@@ -1975,8 +2086,8 @@ private fun EpisodeCardTV(
             shape = cardShape,
             containerColor = CineCard,
             focusedContainerColor = CineCard,
-            borderWidth = borderWidth,
-            borderColor = borderColor,
+            borderWidth = 1.dp,
+            borderColor = CineBorder,
             glowColor = CineGold,
             focusedScale = 1.05f,
             focusedElevation = 18.dp,

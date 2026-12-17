@@ -28,22 +28,24 @@ private val CineVaultDarkScheme = darkColorScheme(
     error = Color(0xFFCF6679)
 )
 
+private val CineVaultMaterial3DarkScheme = androidx.compose.material3.darkColorScheme(
+    primary = CineGold,
+    onPrimary = CineObsidian,
+    secondary = CineGold,
+    onSecondary = CineObsidian,
+    background = CineObsidian,
+    onBackground = CineTextPrimary,
+    surface = CineCard,
+    onSurface = CineTextPrimary,
+    surfaceVariant = CineSurface,
+    onSurfaceVariant = CineTextSecondary,
+    error = Color(0xFFCF6679)
+)
+
 @Composable
 fun CineVaultTVTheme(content: @Composable () -> Unit) {
     androidx.compose.material3.MaterialTheme(
-        colorScheme = androidx.compose.material3.darkColorScheme(
-            primary = CineGold,
-            onPrimary = CineObsidian,
-            secondary = CineGold,
-            onSecondary = CineObsidian,
-            background = CineObsidian,
-            onBackground = CineTextPrimary,
-            surface = CineCard,
-            onSurface = CineTextPrimary,
-            surfaceVariant = CineSurface,
-            onSurfaceVariant = CineTextSecondary,
-            error = Color(0xFFCF6679)
-        )
+        colorScheme = CineVaultMaterial3DarkScheme
     ) {
         MaterialTheme(
             colorScheme = CineVaultDarkScheme,

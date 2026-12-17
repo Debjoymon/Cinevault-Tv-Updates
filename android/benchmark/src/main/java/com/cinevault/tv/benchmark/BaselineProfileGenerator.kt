@@ -4,8 +4,7 @@ import androidx.benchmark.macro.junit4.BaselineProfileRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.LargeTest
 import androidx.test.uiautomator.By
-import androidx.test.uiautomator.Direction
-import androidx.test.uiautomator.Until
+import androidx.test.uiautomator.UiDevice
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -17,8 +16,15 @@ class BaselineProfileGenerator {
     @get:Rule
     val rule = BaselineProfileRule()
 
+    private fun dismissLayoutChooserIfShown(device: UiDevice) {
+        device.findObject(By.textContains("Android TV"))?.let {
+            it.click()
+            device.waitForIdle()
+        }
+    }
+
     @Test
-    fun generateHomeAndDetailProfile() {
+    fun generateStartupProfile() {
         rule.collect(
             packageName = "com.cinevault.tv",
             includeInStartupProfile = true
@@ -26,40 +32,42 @@ class BaselineProfileGenerator {
             pressHome()
             startActivityAndWait()
             device.waitForIdle()
+            dismissLayoutChooserIfShown(device)
+        }
+    }
 
-            // Exercise layout chooser if shown on first launch
-            device.findObject(By.textContains("Android TV"))?.let {
-                it.click()
-                device.waitForIdle()
-            }
-
-            // Exercise D-pad / touch scrolling across Home rows
-            val displayWidth = device.displayWidth
-            val displayHeight = device.displayHeight
-            device.swipe(
-                displayWidth / 2,
-                (displayHeight * 0.75f).toInt(),
-                displayWidth / 2,
-                (displayHeight * 0.25f).toInt(),
-                20
-            )
+    @Test
+    fun generateBaselineProfile() {
+        rule.collect(
+            packageName = "com.cinevault.tv",
+            includeInStartupProfile = false
+        ) {
+            pressHome()
+            startActivityAndWait()
             device.waitForIdle()
+            dismissLayoutChooserIfShown(device)
 
-            device.pressDPadDown()
-            device.pressDPadRight()
-            device.pressDPadRight()
-            device.waitForIdle()
-
-            // Exercise Home -> Details shared element transition and Back return
-            val detailsButton = device.wait(Until.findObject(By.text("Details")), 3000)
-            if (detailsButton != null) {
-                detailsButton.click()
-            } else {
-                device.pressDPadCenter()
+            repeat(5) {
+                device.pressDPadRight()
             }
             device.waitForIdle()
 
-            device.findObject(By.scrollable(true))?.fling(Direction.DOWN)
+            repeat(2) {
+                device.pressDPadDown()
+            }
+            device.waitForIdle()
+
+            repeat(3) {
+                device.pressDPadRight()
+            }
+            device.waitForIdle()
+
+            device.pressDPadCenter()
+            device.waitForIdle()
+
+            repeat(3) {
+                device.pressDPadDown()
+            }
             device.waitForIdle()
 
             device.pressBack()

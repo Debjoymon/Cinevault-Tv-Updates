@@ -1275,7 +1275,7 @@ private fun OpenSourceLicencesDialog(onDismiss: () -> Unit) {
                     .fillMaxWidth()
                     .weight(1f)
             ) {
-                items(OPEN_SOURCE_LICENCES, key = { it.name }) { entry ->
+                items(OPEN_SOURCE_LICENCES, key = { it.name }, contentType = { "licence_item" }) { entry ->
                     var focused by remember { mutableStateOf(false) }
                     Column(
                         verticalArrangement = Arrangement.spacedBy(4.dp),

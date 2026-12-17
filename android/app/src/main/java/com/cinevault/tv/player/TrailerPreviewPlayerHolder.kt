@@ -22,6 +22,7 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
+import com.cinevault.tv.CineVaultApplication
 import com.cinevault.tv.data.TrailerSource
 import com.pierfrancescosoffritti.androidyoutubeplayer.core.player.PlayerConstants
 import com.pierfrancescosoffritti.androidyoutubeplayer.core.player.YouTubePlayer
@@ -39,12 +40,15 @@ import java.util.concurrent.TimeUnit
  * that move between expanded Home row cards on demand. Never preloads offscreen cards.
  */
 @OptIn(UnstableApi::class)
-class TrailerPreviewPlayerHolder(context: Context) {
+class TrailerPreviewPlayerHolder(
+    context: Context,
+    private val baseClientProvider: () -> OkHttpClient = { CineVaultApplication.instance.baseOkHttpClient }
+) {
     private val appContext = context.applicationContext
-    private val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+    private val audioManager by lazy { appContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager }
 
     private val httpClient: OkHttpClient by lazy {
-        OkHttpClient.Builder()
+        baseClientProvider().newBuilder()
             .connectTimeout(10, TimeUnit.SECONDS)
             .readTimeout(15, TimeUnit.SECONDS)
             .followRedirects(true)

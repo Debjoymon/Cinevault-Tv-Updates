@@ -22,6 +22,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -35,43 +36,67 @@ import java.io.File
 import java.security.MessageDigest
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 @OptIn(UnstableApi::class)
-class OfflineDownloadManager(private val context: Context) {
-    private val prefs = context.getSharedPreferences("cinevault_downloads", Context.MODE_PRIVATE)
+class OfflineDownloadManager(
+    context: Context,
+    private val baseClientProvider: () -> OkHttpClient = { OkHttpClient() }
+) {
+    private val appContext = context.applicationContext
+    private val prefs by lazy { appContext.getSharedPreferences("cinevault_downloads", Context.MODE_PRIVATE) }
     private val storageKey = "cinevault.tv.offlineDownloads.v1"
-    private val json = Json {
-        ignoreUnknownKeys = true
-        encodeDefaults = true
+    private val json by lazy {
+        Json {
+            ignoreUnknownKeys = true
+            encodeDefaults = true
+        }
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private val ioScope by lazy {
+        CoroutineScope(
+            SupervisorJob() + Executors.newSingleThreadExecutor { runnable ->
+                Thread(runnable, "CineVault-DownloadIO").apply { isDaemon = true }
+            }.asCoroutineDispatcher()
+        )
+    }
     private var pollingJob: Job? = null
+    private val hasLocalMutation = AtomicBoolean(false)
 
-    private val httpClient: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(20, TimeUnit.SECONDS)
-        .readTimeout(30, TimeUnit.SECONDS)
-        .followRedirects(true)
-        .followSslRedirects(true)
-        .build()
+    @Volatile
+    private var isMedia3Initialized = false
 
-    private val okHttpDataSourceFactory = OkHttpDataSource.Factory(httpClient)
-        .setUserAgent("CineVaultTV/1.0 (AndroidTV; ExoPlayer)")
+    private val httpClient: OkHttpClient by lazy {
+        baseClientProvider().newBuilder()
+            .connectTimeout(20, TimeUnit.SECONDS)
+            .readTimeout(30, TimeUnit.SECONDS)
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .build()
+    }
 
-    private val upstreamDataSourceFactory: DataSource.Factory =
-        DefaultDataSource.Factory(context, okHttpDataSourceFactory)
+    private val okHttpDataSourceFactory by lazy {
+        OkHttpDataSource.Factory(httpClient)
+            .setUserAgent("CineVaultTV/1.0 (AndroidTV; ExoPlayer)")
+    }
 
-    private val databaseProvider = StandaloneDatabaseProvider(context)
+    private val upstreamDataSourceFactory: DataSource.Factory by lazy {
+        DefaultDataSource.Factory(appContext, okHttpDataSourceFactory)
+    }
+
+    private val databaseProvider by lazy { StandaloneDatabaseProvider(appContext) }
 
     val downloadCache: SimpleCache by lazy {
-        val dir = File(context.filesDir, "media3_offline_cache")
+        val dir = File(appContext.filesDir, "media3_offline_cache")
         if (!dir.exists()) dir.mkdirs()
         SimpleCache(dir, NoOpCacheEvictor(), databaseProvider)
     }
 
     val media3DownloadManager: DownloadManager by lazy {
+        isMedia3Initialized = true
         DownloadManager(
-            context,
+            appContext,
             databaseProvider,
             downloadCache,
             upstreamDataSourceFactory,
@@ -94,7 +119,7 @@ class OfflineDownloadManager(private val context: Context) {
         }
     }
 
-    private val _downloads = MutableStateFlow<List<OfflineDownloadItem>>(loadPersisted())
+    private val _downloads = MutableStateFlow<List<OfflineDownloadItem>>(emptyList())
     val downloads: StateFlow<List<OfflineDownloadItem>> = _downloads.asStateFlow()
 
     init {
@@ -102,6 +127,10 @@ class OfflineDownloadManager(private val context: Context) {
     }
 
     fun buildPlaybackDataSourceFactory(): DataSource.Factory {
+        val hasCompleted = _downloads.value.any { it.state == OfflineDownloadState.COMPLETED }
+        if (!hasCompleted && !isMedia3Initialized) {
+            return upstreamDataSourceFactory
+        }
         return CacheDataSource.Factory()
             .setCache(downloadCache)
             .setUpstreamDataSourceFactory(upstreamDataSourceFactory)
@@ -168,12 +197,16 @@ class OfflineDownloadManager(private val context: Context) {
     }
 
     fun cancelOrDelete(id: String) {
-        runCatching { media3DownloadManager.removeDownload(id) }
+        if (isMedia3Initialized || _downloads.value.isNotEmpty()) {
+            runCatching { media3DownloadManager.removeDownload(id) }
+        }
         removeMetadata(id)
     }
 
     fun clearAll() {
-        runCatching { media3DownloadManager.removeAllDownloads() }
+        if (isMedia3Initialized || _downloads.value.isNotEmpty()) {
+            runCatching { media3DownloadManager.removeAllDownloads() }
+        }
         _downloads.value = emptyList()
         persist(emptyList())
     }
@@ -244,9 +277,11 @@ class OfflineDownloadManager(private val context: Context) {
     }
 
     private fun reconcilePersistedWithMedia3() {
-        val dm = media3DownloadManager
-        scope.launch(Dispatchers.IO) {
-            val current = _downloads.value.toMutableList()
+        ioScope.launch {
+            val persisted = loadPersisted()
+            if (persisted.isEmpty()) return@launch
+            val current = persisted.toMutableList()
+            val dm = media3DownloadManager
             var changed = false
             for (i in current.indices) {
                 val item = current[i]
@@ -269,9 +304,11 @@ class OfflineDownloadManager(private val context: Context) {
                 }
             }
             kotlinx.coroutines.withContext(Dispatchers.Main) {
-                if (changed) {
+                if (!hasLocalMutation.get()) {
                     _downloads.value = current
-                    persist(current)
+                    if (changed) {
+                        persist(current)
+                    }
                 }
                 if (dm.currentDownloads.isNotEmpty()) {
                     ensurePolling()
@@ -285,6 +322,10 @@ class OfflineDownloadManager(private val context: Context) {
     }.getOrNull() ?: emptyList()
 
     private fun persist(list: List<OfflineDownloadItem>) {
-        prefs.edit().putString(storageKey, json.encodeToString(list)).apply()
+        hasLocalMutation.set(true)
+        val snapshot = list.toList()
+        ioScope.launch {
+            prefs.edit().putString(storageKey, json.encodeToString(snapshot)).apply()
+        }
     }
 }

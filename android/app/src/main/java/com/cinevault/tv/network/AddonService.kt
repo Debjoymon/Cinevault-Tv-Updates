@@ -1,31 +1,41 @@
 package com.cinevault.tv.network
 
+import androidx.compose.runtime.Immutable
+import com.cinevault.tv.CineVaultApplication
 import com.cinevault.tv.model.InstalledAddon
 import com.cinevault.tv.model.MediaType
 import com.cinevault.tv.model.ParsedStream
 import com.cinevault.tv.model.StremioManifest
 import com.cinevault.tv.model.SubtitleTrackItem
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Response
 import java.io.IOException
 import java.net.URI
 import java.net.URLEncoder
 import java.util.UUID
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.coroutineContext
 
+@Immutable
 data class FetchStreamsResult(
     val streams: List<ParsedStream>,
     val subtitles: List<SubtitleTrackItem>,
     val errors: List<String>
 )
 
+@Immutable
 data class FetchedManifest(
     val manifestUrl: String,
     val baseUrl: String,
@@ -33,16 +43,60 @@ data class FetchedManifest(
 )
 
 object AddonService {
-    private val json = Json {
-        ignoreUnknownKeys = true
-        coerceInputValues = true
-        isLenient = true
+    private const val ADDON_REQUEST_TIMEOUT_MS = 8_000L
+
+    private val LANG_PAIRS = listOf(
+        "english" to "English",
+        "hindi" to "Hindi",
+        "japanese" to "Japanese",
+        "tamil" to "Tamil",
+        "telugu" to "Telugu",
+        "spanish" to "Spanish",
+        "french" to "French",
+        "korean" to "Korean",
+        "dual audio" to "Dual Audio",
+        "multi" to "Multi"
+    )
+
+    private val SHORT_LANG_REGEXES = listOf(
+        Regex("(?<![a-z0-9])eng(?![a-z0-9])") to "English",
+        Regex("(?<![a-z0-9])hin(?![a-z0-9])") to "Hindi"
+    )
+
+    private val SIZE_REGEX = Regex("\\b\\d+(?:\\.\\d+)?\\s*(?:GiB|GB|MiB|MB)\\b", RegexOption.IGNORE_CASE)
+
+    private val json by lazy {
+        Json {
+            ignoreUnknownKeys = true
+            coerceInputValues = true
+            isLenient = true
+        }
     }
 
-    private val client = OkHttpClient.Builder()
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(15, TimeUnit.SECONDS)
-        .build()
+    private val client: OkHttpClient by lazy {
+        CineVaultApplication.instance.baseOkHttpClient.newBuilder()
+            .connectTimeout(8, TimeUnit.SECONDS)
+            .readTimeout(8, TimeUnit.SECONDS)
+            .callTimeout(10, TimeUnit.SECONDS)
+            .build()
+    }
+
+    private suspend fun <T> executeCancellable(request: Request, block: (Response) -> T): T {
+        val call = client.newCall(request)
+        val cancelHandle = coroutineContext[Job]?.invokeOnCompletion { cause ->
+            if (cause is CancellationException) {
+                runCatching { call.cancel() }
+            }
+        }
+        return try {
+            call.execute().use(block)
+        } catch (e: IOException) {
+            coroutineContext.ensureActive()
+            throw e
+        } finally {
+            cancelHandle?.dispose()
+        }
+    }
 
     @Serializable
     private data class RawStream(
@@ -100,7 +154,7 @@ object AddonService {
             .header("Accept", "application/json")
             .build()
 
-        client.newCall(req).execute().use { res ->
+        executeCancellable(req) { res ->
             if (!res.isSuccessful) {
                 throw IOException("Failed to fetch addon manifest.json (HTTP ${res.code}).")
             }
@@ -139,18 +193,22 @@ object AddonService {
             async(Dispatchers.IO) {
                 val endpoint = "${addon.baseUrl}/stream/$stremioType/$encodedId.json"
                 try {
-                    val req = Request.Builder().url(endpoint).header("Accept", "application/json").build()
-                    client.newCall(req).execute().use { res ->
-                        if (!res.isSuccessful) {
-                            return@async Triple(index, emptyList<ParsedStream>(), "${addon.manifest.name}: HTTP ${res.code}")
+                    withTimeoutOrNull(ADDON_REQUEST_TIMEOUT_MS) {
+                        val req = Request.Builder().url(endpoint).header("Accept", "application/json").build()
+                        executeCancellable(req) { res ->
+                            if (!res.isSuccessful) {
+                                return@executeCancellable Triple(index, emptyList<ParsedStream>(), "${addon.manifest.name}: HTTP ${res.code}")
+                            }
+                            val body = res.body?.string().orEmpty()
+                            val decoded = json.decodeFromString<StreamListResponse>(body)
+                            val parsed = decoded.streams.orEmpty().mapIndexed { idx, raw ->
+                                parseRawStream(raw, addon.manifest.name, idx)
+                            }
+                            Triple(index, parsed, null as String?)
                         }
-                        val body = res.body?.string().orEmpty()
-                        val decoded = json.decodeFromString<StreamListResponse>(body)
-                        val parsed = decoded.streams.orEmpty().mapIndexed { idx, raw ->
-                            parseRawStream(raw, addon.manifest.name, idx)
-                        }
-                        Triple(index, parsed, null as String?)
-                    }
+                    } ?: Triple(index, emptyList<ParsedStream>(), "${addon.manifest.name}: Timed out")
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     Triple(index, emptyList<ParsedStream>(), "${addon.manifest.name}: ${e.localizedMessage ?: "Error"}")
                 }
@@ -161,21 +219,25 @@ object AddonService {
             async(Dispatchers.IO) {
                 val endpoint = "${addon.baseUrl}/subtitles/$stremioType/$encodedId.json"
                 try {
-                    val req = Request.Builder().url(endpoint).header("Accept", "application/json").build()
-                    client.newCall(req).execute().use { res ->
-                        if (!res.isSuccessful) return@async emptyList<SubtitleTrackItem>()
-                        val body = res.body?.string().orEmpty()
-                        val decoded = json.decodeFromString<SubtitleListResponse>(body)
-                        decoded.subtitles.orEmpty().mapIndexedNotNull { idx, raw ->
-                            val subUrl = raw.url?.takeIf { it.isNotBlank() } ?: return@mapIndexedNotNull null
-                            SubtitleTrackItem(
-                                id = raw.id ?: "${addon.installKey}-$idx",
-                                language = raw.lang?.uppercase() ?: "SUB",
-                                url = subUrl,
-                                addonName = addon.manifest.name
-                            )
+                    withTimeoutOrNull(ADDON_REQUEST_TIMEOUT_MS) {
+                        val req = Request.Builder().url(endpoint).header("Accept", "application/json").build()
+                        executeCancellable(req) { res ->
+                            if (!res.isSuccessful) return@executeCancellable emptyList<SubtitleTrackItem>()
+                            val body = res.body?.string().orEmpty()
+                            val decoded = json.decodeFromString<SubtitleListResponse>(body)
+                            decoded.subtitles.orEmpty().mapIndexedNotNull { idx, raw ->
+                                val subUrl = raw.url?.takeIf { it.isNotBlank() } ?: return@mapIndexedNotNull null
+                                SubtitleTrackItem(
+                                    id = raw.id ?: "${addon.installKey}-$idx",
+                                    language = raw.lang?.uppercase() ?: "SUB",
+                                    url = subUrl,
+                                    addonName = addon.manifest.name
+                                )
+                            }
                         }
-                    }
+                    } ?: emptyList()
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (_: Exception) {
                     emptyList()
                 }
@@ -233,31 +295,18 @@ object AddonService {
         }
 
         val audioTags = mutableListOf<String>()
-        val langPairs = listOf(
-            "english" to "English",
-            "hindi" to "Hindi",
-            "japanese" to "Japanese",
-            "tamil" to "Tamil",
-            "telugu" to "Telugu",
-            "spanish" to "Spanish",
-            "french" to "French",
-            "korean" to "Korean",
-            "dual audio" to "Dual Audio",
-            "multi" to "Multi"
-        )
-        for ((needle, label) in langPairs) {
+        for ((needle, label) in LANG_PAIRS) {
             if (lower.contains(needle) && !audioTags.contains(label)) {
                 audioTags.add(label)
             }
         }
-        listOf("eng" to "English", "hin" to "Hindi").forEach { (word, label) ->
-            if (!audioTags.contains(label) && Regex("(?<![a-z0-9])$word(?![a-z0-9])").containsMatchIn(lower)) {
+        for ((regex, label) in SHORT_LANG_REGEXES) {
+            if (!audioTags.contains(label) && regex.containsMatchIn(lower)) {
                 audioTags.add(label)
             }
         }
 
-        val sizeLabel = Regex("\\b\\d+(?:\\.\\d+)?\\s*(?:GiB|GB|MiB|MB)\\b", RegexOption.IGNORE_CASE)
-            .find(combined)?.value
+        val sizeLabel = SIZE_REGEX.find(combined)?.value
 
         return ParsedStream(
             id = "$addonName-$index-${raw.url ?: raw.infoHash ?: UUID.randomUUID()}",

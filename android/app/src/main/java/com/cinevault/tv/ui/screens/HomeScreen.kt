@@ -2,12 +2,14 @@
 
 package com.cinevault.tv.ui.screens
 
+import android.app.Activity
+import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -32,7 +34,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Key
@@ -42,33 +43,46 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.Placeable
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
@@ -79,6 +93,7 @@ import coil.compose.AsyncImagePainter
 import coil.compose.rememberAsyncImagePainter
 import coil.request.CachePolicy
 import coil.request.ImageRequest
+import coil.size.Scale
 import com.cinevault.tv.CineVaultApplication
 import com.cinevault.tv.LocalActiveSharedCardKey
 import com.cinevault.tv.data.TrailerRepository
@@ -87,11 +102,15 @@ import com.cinevault.tv.model.PlaybackProgressItem
 import com.cinevault.tv.model.WatchTarget
 import com.cinevault.tv.player.TrailerPreviewPlayerHolder
 import com.cinevault.tv.ui.components.CineTVButton
-import com.cinevault.tv.ui.components.NoOpBringIntoViewSpec
 import com.cinevault.tv.ui.components.PosterFallbackBox
+import com.cinevault.tv.ui.components.SHOWCASE_META_HEIGHT
+import com.cinevault.tv.ui.components.SHOWCASE_ROW_SPACING
+import com.cinevault.tv.ui.components.SHOWCASE_ROW_TITLE_HEIGHT
+import com.cinevault.tv.ui.components.SHOWCASE_SPRING
 import com.cinevault.tv.ui.components.ShowcaseMetadataPanel
 import com.cinevault.tv.ui.components.ShowcaseRowTV
 import com.cinevault.tv.ui.components.showcaseCardKeyFor
+import com.cinevault.tv.ui.components.showcaseRowOffsetPx
 import com.cinevault.tv.ui.theme.AppLayoutMode
 import com.cinevault.tv.ui.theme.CineCard
 import com.cinevault.tv.ui.theme.CineGold
@@ -100,10 +119,17 @@ import com.cinevault.tv.ui.theme.CineSurface
 import com.cinevault.tv.ui.theme.CineTextPrimary
 import com.cinevault.tv.ui.theme.CineTextSecondary
 import com.cinevault.tv.ui.theme.LocalAppLayoutMode
+import com.cinevault.tv.util.PerfLogger
 import com.cinevault.tv.viewmodel.HomeCategory
 import com.cinevault.tv.viewmodel.HomeRow
 import com.cinevault.tv.viewmodel.HomeViewModel
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.floor
+import kotlin.math.roundToInt
 
 @Composable
 fun HomeScreen(
@@ -134,15 +160,25 @@ fun HomeScreen(
     LaunchedEffect(hasRows) {
         onHasRowsChanged(hasRows)
     }
+    LaunchedEffect(hasRows, uiState.isFromCache) {
+        if (hasRows) {
+            withFrameNanos { }
+            if (PerfLogger.markHomeRowsVisible(uiState.rows.size, uiState.isFromCache)) {
+                (context as? Activity)?.reportFullyDrawn()
+            }
+        }
+    }
     val pendingFocusRestoreKey by homeViewModel.pendingFocusRestoreKey.collectAsState()
     val autoplayPreviews by app.layoutModeStore.autoplayPreviews.collectAsState()
     val networkConnected by app.networkMonitor.isConnected.collectAsState()
 
     var pendingRemoveContinue by remember { mutableStateOf<PlaybackProgressItem?>(null) }
 
-    val trailerRepository = remember { TrailerRepository(app.tmdbService) }
+    val trailerRepository = app.trailerRepository
     val localTrailerPlayerHolder = if (sharedTrailerPlayerHolder == null) {
-        remember(context.applicationContext) { TrailerPreviewPlayerHolder(context.applicationContext) }
+        remember(context.applicationContext) {
+            TrailerPreviewPlayerHolder(context.applicationContext) { app.baseOkHttpClient }
+        }
     } else {
         null
     }
@@ -223,6 +259,7 @@ fun HomeScreen(
                         onSelectCategory = onSelectCategory,
                         onOpenDetail = ::openDetailFromHome,
                         onResumeContinueWatching = ::resumeContinueWatching,
+                        onRequestMoreRows = { homeViewModel.requestRemainingRows() },
                         onRequestRemoveContinue = { item ->
                             val key = "${item.resolvedMediaType.rawValue}:${item.id}"
                             pendingRemoveContinue = uiState.progressByKey[key]
@@ -246,6 +283,7 @@ fun HomeScreen(
                         onMoveToTopNav = onMoveToTopNav,
                         onOpenDetail = ::openDetailFromHome,
                         onResumeContinueWatching = ::resumeContinueWatching,
+                        onRequestMoreRows = { homeViewModel.requestRemainingRows() },
                         onRequestRemoveContinue = { item ->
                             val key = "${item.resolvedMediaType.rawValue}:${item.id}"
                             pendingRemoveContinue = uiState.progressByKey[key]
@@ -281,6 +319,16 @@ fun HomeScreen(
     }
 }
 
+private fun findCardPosition(rows: List<HomeRow>, cardKey: String?): Pair<Int, Int>? {
+    if (cardKey == null) return null
+    for (rIdx in rows.indices) {
+        val row = rows[rIdx]
+        val cIdx = row.items.indexOfFirst { showcaseCardKeyFor(row.id, it) == cardKey }
+        if (cIdx >= 0) return rIdx to cIdx
+    }
+    return null
+}
+
 @Composable
 private fun TVShowcaseHomeContent(
     category: HomeCategory,
@@ -299,157 +347,134 @@ private fun TVShowcaseHomeContent(
     onMoveToTopNav: () -> Boolean,
     onOpenDetail: (MediaItem, String) -> Unit,
     onResumeContinueWatching: (MediaItem, String) -> Unit,
+    onRequestMoreRows: () -> Unit,
     onRequestRemoveContinue: (MediaItem) -> Unit
 ) {
     val context = LocalContext.current
     val app = CineVaultApplication.instance
-    val listState = rememberSaveable(saver = LazyListState.Saver) { LazyListState() }
+    val scope = rememberCoroutineScope()
+    val stageFocusRequester = remember { FocusRequester() }
 
-    val activeRowByCategory = remember { mutableStateMapOf<HomeCategory, Int>() }
-    val selectedColByRowId = remember { mutableStateMapOf<String, Int>() }
-    val cardFocusRequesters = remember { mutableMapOf<String, FocusRequester>() }
-    val composedCardKeys = remember { mutableSetOf<String>() }
-
-    var isContentFocused by remember { mutableStateOf(false) }
-    var hasRequestedInitialFocus by remember { mutableStateOf(false) }
-    var handledFocusTrigger by remember { mutableIntStateOf(focusContentTrigger) }
-    var rowJumpToken by remember { mutableIntStateOf(0) }
-    var pendingRowJump by remember { mutableStateOf<Pair<Int, Int>?>(null) }
-
-    val focusRequesterForKey = remember {
-        { key: String -> cardFocusRequesters.getOrPut(key) { FocusRequester() } }
+    // Resolve any pending Back-from-Details position synchronously on frame 0 so the shared
+    // element transition and resting showcase slot align immediately without a sweep.
+    val initialRestore = remember { findCardPosition(rows, pendingFocusRestoreKey) }
+    val activeRowByCategory = remember {
+        mutableStateMapOf<HomeCategory, Int>().apply {
+            if (initialRestore != null) put(category, initialRestore.first)
+        }
     }
-    val isCardComposed = remember {
-        { key: String -> composedCardKeys.contains(key) }
-    }
-    val onCardComposed: (String, Boolean) -> Unit = remember {
-        { key: String, attached: Boolean ->
-            if (attached) composedCardKeys.add(key) else composedCardKeys.remove(key)
+    val selectedColByRowId = remember {
+        mutableStateMapOf<String, Int>().apply {
+            if (initialRestore != null) {
+                rows.getOrNull(initialRestore.first)?.let { put(it.id, initialRestore.second) }
+            }
         }
     }
 
+    var isContentFocused by remember { mutableStateOf(false) }
+    var isStageAttached by remember { mutableStateOf(false) }
+    var hasRequestedInitialFocus by remember { mutableStateOf(false) }
+    var handledFocusTrigger by remember { mutableIntStateOf(focusContentTrigger) }
+    var snapToken by remember { mutableIntStateOf(0) }
+    var lastCategory by remember { mutableStateOf(category) }
+
     val safeActiveRow = if (rows.isEmpty()) 0 else (activeRowByCategory[category] ?: 0).coerceIn(0, rows.lastIndex)
 
-    val isParentScrolling by remember { derivedStateOf { listState.isScrollInProgress } }
-    val autoplayAllowed = remember(autoplayPreviews, isRouteActive, networkConnected, isParentScrolling) {
+    LaunchedEffect(safeActiveRow) {
+        if (safeActiveRow >= 1) {
+            onRequestMoreRows()
+        }
+    }
+
+    // Single continuous vertical cursor driving BOTH row scrolling and row expansion in lockstep.
+    val vPosAnim = remember { Animatable((initialRestore?.first ?: 0).toFloat()) }
+    var lastAppliedSnap by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(safeActiveRow, category, snapToken, rows.isEmpty()) {
+        if (rows.isEmpty()) return@LaunchedEffect
+        val target = safeActiveRow.toFloat()
+        if (lastCategory != category || lastAppliedSnap != snapToken) {
+            if (lastCategory != category) {
+                onStopHomePreviews()
+                lastCategory = category
+            }
+            lastAppliedSnap = snapToken
+            vPosAnim.snapTo(target)
+        } else if (abs(vPosAnim.value - target) > 0.0005f) {
+            vPosAnim.animateTo(targetValue = target, animationSpec = SHOWCASE_SPRING)
+        }
+    }
+
+    val autoplayAllowed = remember(autoplayPreviews, isRouteActive, networkConnected) {
         TrailerRepository.canAutoplay(
             context = context,
             autoplaySettingEnabled = autoplayPreviews && isRouteActive,
             networkMonitor = app.networkMonitor,
-            isScrollingFast = isParentScrolling,
+            isScrollingFast = false,
             isHeroTrailerPlaying = false
         )
     }
 
-    LaunchedEffect(isParentScrolling) {
-        if (isParentScrolling) {
-            onStopHomePreviews()
-        }
-    }
-
-    // Align the vertical list to the remembered active row when switching top categories.
-    LaunchedEffect(category) {
-        onStopHomePreviews()
-        val savedRow = (activeRowByCategory[category] ?: 0).coerceIn(0, (rows.lastIndex).coerceAtLeast(0))
-        listState.scrollToItem(index = savedRow, scrollOffset = 0)
-    }
-
-    // Smoothly align the newly focused row to the top edge beneath the navigation bar.
-    LaunchedEffect(safeActiveRow, rows.size, rowJumpToken) {
-        if (rows.isNotEmpty() && (listState.firstVisibleItemIndex != safeActiveRow || listState.firstVisibleItemScrollOffset != 0)) {
-            listState.animateScrollToItem(index = safeActiveRow, scrollOffset = 0)
-        }
-    }
-
-    // Handle explicit D-pad Up/Down jumps between rows (including rows scrolling back into composition).
-    LaunchedEffect(rowJumpToken) {
-        if (rowJumpToken == 0) return@LaunchedEffect
-        val target = pendingRowJump ?: return@LaunchedEffect
-        val targetRow = target.first.coerceIn(0, (rows.lastIndex).coerceAtLeast(0))
-        val row = rows.getOrNull(targetRow) ?: return@LaunchedEffect
-        if (row.items.isEmpty()) return@LaunchedEffect
-        val targetCol = target.second.coerceIn(0, row.items.lastIndex)
-        val targetKey = showcaseCardKeyFor(row.id, row.items[targetCol])
-        for (attempt in 0 until 26) {
-            withFrameNanos { }
-            if (composedCardKeys.contains(targetKey)) {
-                val moved = runCatching {
-                    focusRequesterForKey(targetKey).requestFocus()
-                    true
-                }.getOrDefault(false)
-                if (moved) break
-            }
-        }
-    }
-
-    // Drop focus from the top navigation bar (or Back-to-Home) straight onto the active row's selected card.
-    LaunchedEffect(focusContentTrigger, isCategorySynced, rows.isNotEmpty()) {
-        if (focusContentTrigger > handledFocusTrigger && isCategorySynced && rows.isNotEmpty()) {
+    // Drop focus from the top navigation bar (or Back-to-Home) straight onto the showcase stage.
+    LaunchedEffect(focusContentTrigger, isCategorySynced, rows.isNotEmpty(), isStageAttached) {
+        if (focusContentTrigger > handledFocusTrigger && isCategorySynced && rows.isNotEmpty() && isStageAttached) {
             handledFocusTrigger = focusContentTrigger
-            val row = rows[safeActiveRow]
-            if (row.items.isNotEmpty()) {
-                val col = (selectedColByRowId[row.id] ?: 0).coerceIn(0, row.items.lastIndex)
-                pendingRowJump = safeActiveRow to col
-                rowJumpToken++
-            }
+            withFrameNanos { }
+            runCatching { stageFocusRequester.requestFocus() }
         }
     }
 
-    // Focus the first expanded showcase card once on initial launch.
-    LaunchedEffect(rows.isNotEmpty(), isRouteActive, pendingFocusRestoreKey) {
-        if (!hasRequestedInitialFocus && rows.isNotEmpty() && isRouteActive && pendingFocusRestoreKey == null) {
-            val row = rows[safeActiveRow]
-            val col = (selectedColByRowId[row.id] ?: 0).coerceIn(0, row.items.lastIndex)
-            val targetKey = showcaseCardKeyFor(row.id, row.items[col])
-            for (attempt in 0 until 16) {
-                withFrameNanos { }
-                if (composedCardKeys.contains(targetKey)) {
-                    val focused = runCatching {
-                        focusRequesterForKey(targetKey).requestFocus()
-                        true
-                    }.getOrDefault(false)
-                    if (focused) {
-                        hasRequestedInitialFocus = true
-                        break
-                    }
-                }
-            }
+    // Focus the showcase stage once on initial launch (when no restore is pending).
+    LaunchedEffect(rows.isNotEmpty(), isRouteActive, pendingFocusRestoreKey, isStageAttached) {
+        if (!hasRequestedInitialFocus && rows.isNotEmpty() && isRouteActive && pendingFocusRestoreKey == null && isStageAttached) {
+            withFrameNanos { }
+            val focused = runCatching {
+                stageFocusRequester.requestFocus()
+                true
+            }.getOrDefault(false)
+            if (focused) hasRequestedInitialFocus = true
         }
     }
 
     // Restore exact row, card, and focus after returning from Details or the player.
-    LaunchedEffect(pendingFocusRestoreKey, rows, isRouteActive) {
+    LaunchedEffect(pendingFocusRestoreKey, rows, isRouteActive, isStageAttached) {
         val restoreKey = pendingFocusRestoreKey ?: return@LaunchedEffect
-        if (!isRouteActive || rows.isEmpty()) return@LaunchedEffect
-        var matchedRowIdx = -1
-        var matchedColIdx = -1
-        for (rIdx in rows.indices) {
-            val row = rows[rIdx]
-            val cIdx = row.items.indexOfFirst { showcaseCardKeyFor(row.id, it) == restoreKey }
-            if (cIdx >= 0) {
-                matchedRowIdx = rIdx
-                matchedColIdx = cIdx
-                break
-            }
-        }
-        if (matchedRowIdx >= 0) {
-            val matchedRow = rows[matchedRowIdx]
-            activeRowByCategory[category] = matchedRowIdx
-            selectedColByRowId[matchedRow.id] = matchedColIdx
+        if (!isRouteActive || rows.isEmpty() || !isStageAttached) return@LaunchedEffect
+        val match = findCardPosition(rows, restoreKey)
+        if (match != null) {
+            val matchedRow = rows[match.first]
+            activeRowByCategory[category] = match.first
+            selectedColByRowId[matchedRow.id] = match.second
             hasRequestedInitialFocus = true
-            listState.scrollToItem(index = matchedRowIdx, scrollOffset = 0)
-            for (attempt in 0 until 16) {
-                withFrameNanos { }
-                if (composedCardKeys.contains(restoreKey)) {
-                    val restored = runCatching {
-                        focusRequesterForKey(restoreKey).requestFocus()
-                        true
-                    }.getOrDefault(false)
-                    if (restored) break
-                }
-            }
+            snapToken++
+            withFrameNanos { }
+            runCatching { stageFocusRequester.requestFocus() }
         }
         onClearPendingFocusRestore()
+    }
+
+    // Keep D-pad key handler state current without re-allocating focus modifiers per step.
+    val latestRows by rememberUpdatedState(rows)
+    val latestCategory by rememberUpdatedState(category)
+    val latestActiveRow by rememberUpdatedState(safeActiveRow)
+    val latestOnMoveToTopNav by rememberUpdatedState(onMoveToTopNav)
+    val latestOnOpenDetail by rememberUpdatedState(onOpenDetail)
+    val latestOnResume by rememberUpdatedState(onResumeContinueWatching)
+    val latestOnRemove by rememberUpdatedState(onRequestRemoveContinue)
+
+    var selectPressed by remember { mutableStateOf(false) }
+    var longPressTriggered by remember { mutableStateOf(false) }
+    var pendingSelectRow by remember { mutableStateOf<HomeRow?>(null) }
+    var pendingSelectItem by remember { mutableStateOf<MediaItem?>(null) }
+    var longPressJob by remember { mutableStateOf<Job?>(null) }
+
+    fun activateCard(row: HomeRow, item: MediaItem) {
+        val cardKey = showcaseCardKeyFor(row.id, item)
+        if (row.isContinueWatching) {
+            latestOnResume(item, cardKey)
+        } else {
+            latestOnOpenDetail(item, cardKey)
+        }
     }
 
     if (rows.isEmpty()) {
@@ -464,103 +489,226 @@ private fun TVShowcaseHomeContent(
     }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-            val horizontalPadding = 48.dp
-            val viewportWidth = maxWidth
-            val viewportHeight = maxHeight
-            val cardHeight = (viewportHeight * 0.51f).coerceIn(190.dp, 260.dp)
-            val expandedWidth = (cardHeight * (16f / 9f)).coerceAtMost(viewportWidth * 0.49f)
-            val posterWidth = (cardHeight * 0.65f).coerceIn(120.dp, 174.dp)
-            val bottomPadding = (viewportHeight * 0.46f).coerceAtLeast(180.dp)
+        DisposableEffect(Unit) {
+            isStageAttached = true
+            onDispose {
+                isStageAttached = false
+                selectPressed = false
+                longPressJob?.cancel()
+            }
+        }
 
-            CompositionLocalProvider(LocalBringIntoViewSpec provides NoOpBringIntoViewSpec) {
-                LazyColumn(
-                    state = listState,
-                    contentPadding = PaddingValues(top = 6.dp, bottom = bottomPadding),
-                    verticalArrangement = Arrangement.spacedBy(18.dp),
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .onFocusChanged { isContentFocused = it.hasFocus }
-                ) {
-                    itemsIndexed(
-                        items = rows,
-                        key = { _, row -> row.id },
-                        contentType = { _, _ -> "showcase_row" }
-                    ) { rowIndex, row ->
-                        val isRowActive = rowIndex == safeActiveRow
-                        val selectedCol = (selectedColByRowId[row.id] ?: 0).coerceIn(0, row.items.lastIndex)
+        val density = LocalDensity.current
+        val horizontalPadding = 48.dp
+        val topPadding = 6.dp
+        val viewportWidth = maxWidth
+        val viewportHeight = maxHeight
+        val cardHeight = (viewportHeight * 0.51f).coerceIn(190.dp, 260.dp)
+        val expandedWidth = (cardHeight * (16f / 9f)).coerceAtMost(viewportWidth * 0.49f)
+        val posterWidth = (cardHeight * 0.65f).coerceIn(120.dp, 174.dp)
 
-                        ShowcaseRowTV(
-                            row = row,
-                            rowIndex = rowIndex,
-                            totalRows = rows.size,
-                            isRowActive = isRowActive,
-                            isContentFocused = isContentFocused,
-                            isRouteActive = isRouteActive,
-                            selectedColIndex = selectedCol,
-                            horizontalPadding = horizontalPadding,
-                            viewportWidth = viewportWidth,
-                            expandedWidth = expandedWidth,
-                            posterWidth = posterWidth,
-                            cardHeight = cardHeight,
-                            progressByKey = progressByKey,
-                            autoplayAllowed = autoplayAllowed,
-                            trailerRepository = trailerRepository,
-                            trailerPlayerHolder = trailerPlayerHolder,
-                            focusRequesterForKey = focusRequesterForKey,
-                            isCardComposed = isCardComposed,
-                            onCardComposed = onCardComposed,
-                            onSelectedColChanged = { newCol ->
-                                selectedColByRowId[row.id] = newCol
-                                activeRowByCategory[category] = rowIndex
-                            },
-                            onRowCardFocused = { colIndex ->
-                                activeRowByCategory[category] = rowIndex
-                                selectedColByRowId[row.id] = colIndex
-                                hasRequestedInitialFocus = true
-                            },
-                            onMoveUpFromRow = {
-                                if (rowIndex == 0) {
-                                    onMoveToTopNav()
-                                } else {
-                                    val prevIndex = rowIndex - 1
-                                    val prevRow = rows.getOrNull(prevIndex)
-                                    if (prevRow != null && prevRow.items.isNotEmpty()) {
-                                        val prevCol = (selectedColByRowId[prevRow.id] ?: 0).coerceIn(0, prevRow.items.lastIndex)
-                                        activeRowByCategory[category] = prevIndex
-                                        pendingRowJump = prevIndex to prevCol
-                                        rowJumpToken++
-                                        true
-                                    } else {
-                                        false
+        val viewportWInt = with(density) { viewportWidth.roundToPx() }.coerceAtLeast(1)
+        val viewportHInt = with(density) { viewportHeight.roundToPx() }.coerceAtLeast(1)
+        val topPadPx = with(density) { topPadding.toPx() }
+        val collapsedRowHPx = with(density) { (SHOWCASE_ROW_TITLE_HEIGHT + cardHeight).toPx() }
+        val metaHPx = with(density) { SHOWCASE_META_HEIGHT.toPx() }
+        val rowSpacingPx = with(density) { SHOWCASE_ROW_SPACING.toPx() }
+        val expandedRowHInt = (collapsedRowHPx + metaHPx).roundToInt().coerceAtLeast(1)
+
+        // Compose only the active row, one row above, and up to two peeking rows below.
+        val visibleRowRange by remember(rows.size) {
+            derivedStateOf {
+                val vp = vPosAnim.value
+                val start = (floor(vp).toInt() - 1).coerceIn(0, rows.lastIndex)
+                val end = (ceil(vp).toInt() + 2).coerceIn(start, rows.lastIndex)
+                start..end
+            }
+        }
+        val visibleRowIndices = remember(visibleRowRange.first, visibleRowRange.last) {
+            (visibleRowRange.first..visibleRowRange.last).toList()
+        }
+        val fixedRowConstraints = remember(viewportWInt, expandedRowHInt) {
+            Constraints.fixed(viewportWInt, expandedRowHInt)
+        }
+        val isContentFocusedProvider = remember { { isContentFocused } }
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .clipToBounds()
+                .focusRequester(stageFocusRequester)
+                .onFocusChanged { state ->
+                    isContentFocused = state.hasFocus
+                    if (!state.hasFocus) {
+                        selectPressed = false
+                        longPressJob?.cancel()
+                    }
+                }
+                .onPreviewKeyEvent { event ->
+                    val currentRows = latestRows
+                    if (currentRows.isEmpty()) return@onPreviewKeyEvent false
+                    val rIdx = latestActiveRow.coerceIn(0, currentRows.lastIndex)
+                    val curRow = currentRows[rIdx]
+                    val isSelectKey = event.key == Key.DirectionCenter ||
+                        event.key == Key.Enter ||
+                        event.key == Key.NumPadEnter
+
+                    if (isSelectKey) {
+                        when (event.type) {
+                            KeyEventType.KeyDown -> {
+                                if (event.nativeKeyEvent.repeatCount == 0 && curRow.items.isNotEmpty()) {
+                                    val cIdx = (selectedColByRowId[curRow.id] ?: 0).coerceIn(0, curRow.items.lastIndex)
+                                    val item = curRow.items[cIdx]
+                                    selectPressed = true
+                                    longPressTriggered = false
+                                    pendingSelectRow = curRow
+                                    pendingSelectItem = item
+                                    longPressJob?.cancel()
+                                    if (curRow.isContinueWatching) {
+                                        longPressJob = scope.launch {
+                                            delay(550L)
+                                            if (selectPressed) {
+                                                longPressTriggered = true
+                                                selectPressed = false
+                                                latestOnRemove(item)
+                                            }
+                                        }
                                     }
                                 }
-                            },
-                            onMoveDownFromRow = {
-                                val nextIndex = rowIndex + 1
-                                val nextRow = rows.getOrNull(nextIndex)
-                                if (nextRow != null && nextRow.items.isNotEmpty()) {
-                                    val nextCol = (selectedColByRowId[nextRow.id] ?: 0).coerceIn(0, nextRow.items.lastIndex)
-                                    activeRowByCategory[category] = nextIndex
-                                    pendingRowJump = nextIndex to nextCol
-                                    rowJumpToken++
+                                true
+                            }
+                            KeyEventType.KeyUp -> {
+                                longPressJob?.cancel()
+                                val wasPressed = selectPressed
+                                val wasLong = longPressTriggered
+                                val rowToOpen = pendingSelectRow
+                                val itemToOpen = pendingSelectItem
+                                selectPressed = false
+                                longPressTriggered = false
+                                if (wasPressed && !wasLong && rowToOpen != null && itemToOpen != null) {
+                                    activateCard(rowToOpen, itemToOpen)
+                                }
+                                true
+                            }
+                            else -> false
+                        }
+                    } else if (event.type == KeyEventType.KeyDown) {
+                        when (event.key) {
+                            Key.DirectionLeft -> {
+                                if (curRow.items.isNotEmpty()) {
+                                    val cIdx = (selectedColByRowId[curRow.id] ?: 0).coerceIn(0, curRow.items.lastIndex)
+                                    if (cIdx > 0) {
+                                        selectedColByRowId[curRow.id] = cIdx - 1
+                                    }
+                                }
+                                true
+                            }
+                            Key.DirectionRight -> {
+                                if (curRow.items.isNotEmpty()) {
+                                    val cIdx = (selectedColByRowId[curRow.id] ?: 0).coerceIn(0, curRow.items.lastIndex)
+                                    if (cIdx < curRow.items.lastIndex) {
+                                        selectedColByRowId[curRow.id] = cIdx + 1
+                                    }
+                                }
+                                true
+                            }
+                            Key.DirectionUp -> {
+                                if (rIdx == 0) {
+                                    latestOnMoveToTopNav()
+                                } else {
+                                    activeRowByCategory[latestCategory] = rIdx - 1
                                     true
-                                } else {
-                                    false
                                 }
-                            },
-                            onSelectItem = { item, cardKey ->
-                                if (row.isContinueWatching) {
-                                    onResumeContinueWatching(item, cardKey)
-                                } else {
-                                    onOpenDetail(item, cardKey)
+                            }
+                            Key.DirectionDown -> {
+                                if (rIdx < currentRows.lastIndex) {
+                                    activeRowByCategory[latestCategory] = rIdx + 1
                                 }
-                            },
-                            onLongClickItem = if (row.isContinueWatching) onRequestRemoveContinue else null
-                        )
+                                true
+                            }
+                            else -> false
+                        }
+                    } else {
+                        false
+                    }
+                }
+                .focusable()
+        ) {
+            Layout(
+                content = {
+                    for (rowIndex in visibleRowIndices) {
+                        val row = rows[rowIndex]
+                        val isRowActive = rowIndex == safeActiveRow
+                        val isAdjacentRow = abs(rowIndex - safeActiveRow) == 1
+                        val selectedCol = (selectedColByRowId[row.id] ?: 0).coerceIn(0, (row.items.lastIndex).coerceAtLeast(0))
+
+                        key(row.id) {
+                            val rowExpandProvider = remember(rowIndex, vPosAnim) {
+                                { (1f - abs(rowIndex - vPosAnim.value)).coerceIn(0f, 1f) }
+                            }
+                            ShowcaseRowTV(
+                                row = row,
+                                isRowActive = isRowActive,
+                                isAdjacentRow = isAdjacentRow,
+                                rowExpandProvider = rowExpandProvider,
+                                isContentFocusedProvider = isContentFocusedProvider,
+                                isContentFocused = isContentFocused,
+                                isRouteActive = isRouteActive,
+                                selectedColIndex = selectedCol,
+                                snapToken = snapToken,
+                                horizontalPadding = horizontalPadding,
+                                expandedWidth = expandedWidth,
+                                posterWidth = posterWidth,
+                                cardHeight = cardHeight,
+                                progressByKey = progressByKey,
+                                autoplayAllowed = autoplayAllowed,
+                                trailerRepository = trailerRepository,
+                                trailerPlayerHolder = trailerPlayerHolder,
+                                onTapCard = { col ->
+                                    runCatching { stageFocusRequester.requestFocus() }
+                                    val curCol = (selectedColByRowId[row.id] ?: 0).coerceIn(0, (row.items.lastIndex).coerceAtLeast(0))
+                                    if (rowIndex == latestActiveRow && col == curCol) {
+                                        row.items.getOrNull(col)?.let { activateCard(row, it) }
+                                    } else {
+                                        activeRowByCategory[latestCategory] = rowIndex
+                                        selectedColByRowId[row.id] = col
+                                    }
+                                },
+                                onLongPressCard = if (row.isContinueWatching) {
+                                    { col: Int ->
+                                        val target = row.items.getOrNull(col)
+                                        if (target != null) latestOnRemove(target)
+                                    }
+                                } else {
+                                    null
+                                }
+                            )
+                        }
+                    }
+                },
+                modifier = Modifier.fillMaxSize()
+            ) { measurables, _ ->
+                val placeables = ArrayList<Placeable>(measurables.size)
+                for (i in measurables.indices) {
+                    placeables.add(measurables[i].measure(fixedRowConstraints))
+                }
+                layout(viewportWInt, viewportHInt) {
+                    for (i in placeables.indices) {
+                        val rowIndex = visibleRowIndices[i]
+                        placeables[i].placeRelativeWithLayer(x = 0, y = 0) {
+                            val vp = vPosAnim.value
+                            translationY = topPadPx + showcaseRowOffsetPx(
+                                dv = rowIndex - vp,
+                                collapsedH = collapsedRowHPx,
+                                metaH = metaHPx,
+                                spacing = rowSpacingPx
+                            )
+                        }
                     }
                 }
             }
         }
+    }
 }
 
 @Composable
@@ -572,12 +720,18 @@ private fun MobileHomeContent(
     onSelectCategory: (HomeCategory) -> Unit,
     onOpenDetail: (MediaItem, String) -> Unit,
     onResumeContinueWatching: (MediaItem, String) -> Unit,
+    onRequestMoreRows: () -> Unit,
     onRequestRemoveContinue: (MediaItem) -> Unit
 ) {
     val context = LocalContext.current
     val listState = rememberSaveable(saver = LazyListState.Saver) { LazyListState() }
     LaunchedEffect(category) {
         listState.scrollToItem(0)
+    }
+    LaunchedEffect(listState.firstVisibleItemIndex) {
+        if (listState.firstVisibleItemIndex >= 2) {
+            onRequestMoreRows()
+        }
     }
     val featuredRow = rows.firstOrNull { !it.isContinueWatching } ?: rows.firstOrNull()
     val featuredItem = featuredRow?.items?.firstOrNull()
@@ -660,11 +814,15 @@ private fun MobileHomeContent(
                     delay(120L)
                     meta = trailerRepository.resolvePreviewMetadata(featuredItem, allowNetwork = true)
                 }
-                val artUrl = meta.backdropUrl ?: featuredItem.backdropURL ?: featuredItem.posterURL
+                val artUrl = featuredItem.cardBackdropURL
+                    ?: meta.backdropUrl?.replace("/t/p/w1280/", "/t/p/w780/")
+                    ?: featuredItem.cardPosterURL
                 val artRequest = remember(artUrl) {
                     artUrl?.let {
                         ImageRequest.Builder(context)
                             .data(it)
+                            .size(780, 439)
+                            .scale(Scale.FILL)
                             .crossfade(true)
                             .memoryCachePolicy(CachePolicy.ENABLED)
                             .diskCachePolicy(CachePolicy.ENABLED)
@@ -675,10 +833,11 @@ private fun MobileHomeContent(
                     meta.logoUrl?.let {
                         ImageRequest.Builder(context)
                             .data(it)
+                            .size(440, 140)
+                            .scale(Scale.FIT)
                             .crossfade(true)
                             .memoryCachePolicy(CachePolicy.ENABLED)
                             .diskCachePolicy(CachePolicy.ENABLED)
-                            .size(420, 140)
                             .build()
                     }
                 }
@@ -781,14 +940,15 @@ private fun MobileHomeContent(
                         val cardKey = showcaseCardKeyFor(row.id, item)
                         val progress = progressByKey["${item.resolvedMediaType.rawValue}:${item.id}"]
                         val fraction = progress?.progressFraction?.toFloat()?.coerceIn(0f, 1f) ?: 0f
-                        val posterRequest = remember(item.posterURL) {
-                            item.posterURL?.let {
+                        val posterRequest = remember(item.cardPosterURL) {
+                            item.cardPosterURL?.let {
                                 ImageRequest.Builder(context)
                                     .data(it)
+                                    .size(342, 513)
+                                    .scale(Scale.FILL)
                                     .crossfade(true)
                                     .memoryCachePolicy(CachePolicy.ENABLED)
                                     .diskCachePolicy(CachePolicy.ENABLED)
-                                    .size(300, 450)
                                     .build()
                             }
                         }

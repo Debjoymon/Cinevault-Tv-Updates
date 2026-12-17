@@ -56,6 +56,7 @@ import coil.compose.AsyncImagePainter
 import coil.compose.rememberAsyncImagePainter
 import coil.request.CachePolicy
 import coil.request.ImageRequest
+import coil.size.Scale
 import com.cinevault.tv.CineVaultApplication
 import com.cinevault.tv.data.LibrarySortMode
 import com.cinevault.tv.data.LibraryTabKind
@@ -215,14 +216,15 @@ fun LibraryScreen(
                                         .height(94.dp)
                                         .clip(RoundedCornerShape(10.dp))
                                 ) {
-                                    val posterRequest = remember(dl.posterURL) {
-                                        dl.posterURL?.let { url ->
+                                    val posterRequest = remember(dl.cardPosterURL) {
+                                        dl.cardPosterURL?.let { url ->
                                             ImageRequest.Builder(context)
                                                 .data(url)
                                                 .crossfade(true)
                                                 .memoryCachePolicy(CachePolicy.ENABLED)
                                                 .diskCachePolicy(CachePolicy.ENABLED)
                                                 .size(160, 240)
+                                                .scale(Scale.FILL)
                                                 .build()
                                         }
                                     }

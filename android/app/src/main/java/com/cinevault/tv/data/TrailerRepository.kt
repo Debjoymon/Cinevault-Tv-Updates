@@ -50,7 +50,7 @@ class TrailerRepository(
             cacheKey = key,
             source = null,
             logoUrl = heroDetail?.logoURL,
-            backdropUrl = heroDetail?.backdropURL ?: item.backdropURL ?: item.posterURL,
+            backdropUrl = heroDetail?.cardBackdropURL ?: item.cardBackdropURL ?: item.cardPosterURL,
             certification = heroDetail?.certification,
             runtimeOrSeasons = heroDetail?.formattedRuntime?.takeIf { it.isNotBlank() }
                 ?: tmdbService.cachedRuntimeOrSeasons(item.id, mediaType),
@@ -85,7 +85,7 @@ class TrailerRepository(
                     cacheKey = cacheKey,
                     source = bundle.trailer?.toTrailerSource(),
                     logoUrl = detail.logoURL,
-                    backdropUrl = detail.backdropURL ?: item.backdropURL ?: item.posterURL,
+                    backdropUrl = detail.cardBackdropURL ?: item.cardBackdropURL ?: item.cardPosterURL,
                     certification = detail.certification,
                     runtimeOrSeasons = detail.formattedRuntime.takeIf { it.isNotBlank() },
                     genres = detail.genres.orEmpty().map { it.name }.filter { it.isNotBlank() }.take(3)
@@ -111,7 +111,7 @@ class TrailerRepository(
                     cacheKey = cacheKey,
                     source = bundle.trailer?.toTrailerSource(),
                     logoUrl = detail.logoURL,
-                    backdropUrl = detail.backdropURL ?: item.backdropURL ?: item.posterURL,
+                    backdropUrl = detail.cardBackdropURL ?: item.cardBackdropURL ?: item.cardPosterURL,
                     certification = detail.certification,
                     runtimeOrSeasons = seasonsText,
                     genres = detail.genres.orEmpty().map { it.name }.filter { it.isNotBlank() }.take(3)
@@ -131,7 +131,7 @@ class TrailerRepository(
                 cacheKey = cacheKey,
                 source = null,
                 logoUrl = heroDetail?.logoURL,
-                backdropUrl = heroDetail?.backdropURL ?: item.backdropURL ?: item.posterURL,
+                backdropUrl = heroDetail?.cardBackdropURL ?: item.cardBackdropURL ?: item.cardPosterURL,
                 certification = heroDetail?.certification,
                 runtimeOrSeasons = heroDetail?.formattedRuntime?.takeIf { it.isNotBlank() },
                 genres = heroDetail?.genres.orEmpty().map { it.name }.filter { it.isNotBlank() }.take(3)
@@ -163,7 +163,7 @@ class TrailerRepository(
                 cacheKey = cacheKey,
                 source = bestVideo?.toTrailerSource(),
                 logoUrl = heroDetail?.logoURL ?: enrichment?.logoUrl,
-                backdropUrl = enrichment?.backdropUrl ?: heroDetail?.backdropURL ?: item.backdropURL ?: item.posterURL,
+                backdropUrl = enrichment?.backdropUrl ?: heroDetail?.cardBackdropURL ?: item.cardBackdropURL ?: item.cardPosterURL,
                 certification = heroDetail?.certification ?: enrichment?.certification,
                 runtimeOrSeasons = heroDetail?.formattedRuntime?.takeIf { it.isNotBlank() }
                     ?: enrichment?.runtimeOrSeasons,

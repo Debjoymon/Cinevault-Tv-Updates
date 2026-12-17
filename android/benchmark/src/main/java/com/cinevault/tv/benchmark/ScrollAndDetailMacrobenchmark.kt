@@ -4,11 +4,11 @@ import androidx.benchmark.macro.BaselineProfileMode
 import androidx.benchmark.macro.CompilationMode
 import androidx.benchmark.macro.FrameTimingMetric
 import androidx.benchmark.macro.StartupMode
+import androidx.benchmark.macro.StartupTimingMetric
 import androidx.benchmark.macro.junit4.MacrobenchmarkRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.LargeTest
 import androidx.test.uiautomator.By
-import androidx.test.uiautomator.Until
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -19,6 +19,25 @@ class ScrollAndDetailMacrobenchmark {
 
     @get:Rule
     val benchmarkRule = MacrobenchmarkRule()
+
+    @Test
+    fun startupColdNone() = measureColdStartup(CompilationMode.None())
+
+    @Test
+    fun startupColdBaselineProfile() = measureColdStartup(
+        CompilationMode.Partial(BaselineProfileMode.Require)
+    )
+
+    private fun measureColdStartup(compilationMode: CompilationMode) = benchmarkRule.measureRepeated(
+        packageName = "com.cinevault.tv",
+        metrics = listOf(StartupTimingMetric()),
+        compilationMode = compilationMode,
+        startupMode = StartupMode.COLD,
+        iterations = 5
+    ) {
+        pressHome()
+        startActivityAndWait()
+    }
 
     @Test
     fun scrollHomeAndOpenDetail() = benchmarkRule.measureRepeated(
@@ -34,10 +53,12 @@ class ScrollAndDetailMacrobenchmark {
             device.waitForIdle()
         }
     ) {
-        val w = device.displayWidth
-        val h = device.displayHeight
+        repeat(6) {
+            device.pressDPadRight()
+        }
+        device.waitForIdle()
 
-        device.swipe(w / 2, (h * 0.75f).toInt(), w / 2, (h * 0.25f).toInt(), 18)
+        device.pressDPadDown()
         device.waitForIdle()
 
         repeat(4) {
@@ -45,12 +66,7 @@ class ScrollAndDetailMacrobenchmark {
         }
         device.waitForIdle()
 
-        val details = device.wait(Until.findObject(By.text("Details")), 2000)
-        if (details != null) {
-            details.click()
-        } else {
-            device.pressDPadCenter()
-        }
+        device.pressDPadCenter()
         device.waitForIdle()
 
         device.pressBack()

@@ -21,8 +21,16 @@ android {
             useSupportLibrary = true
         }
 
+        val includeX86Abi = providers.gradleProperty("includeX86Abi")
+            .map { it.equals("true", ignoreCase = true) }
+            .orElse(false)
+            .get()
         ndk {
-            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+            abiFilters += if (includeX86Abi) {
+                listOf("arm64-v8a", "armeabi-v7a", "x86_64")
+            } else {
+                listOf("arm64-v8a", "armeabi-v7a")
+            }
         }
     }
 
@@ -93,6 +101,7 @@ android {
 
 baselineProfile {
     automaticGenerationDuringBuild = false
+    dexLayoutOptimization = true
 }
 
 dependencies {
@@ -108,7 +117,6 @@ dependencies {
     // Compose UI & Material
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-graphics")
-    implementation("androidx.compose.ui:ui-tooling-preview")
     implementation("androidx.compose.foundation:foundation")
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-extended")

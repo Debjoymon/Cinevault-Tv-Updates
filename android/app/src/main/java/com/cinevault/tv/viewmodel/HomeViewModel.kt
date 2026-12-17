@@ -8,7 +8,10 @@ import com.cinevault.tv.model.MediaItem
 import com.cinevault.tv.model.MediaType
 import com.cinevault.tv.model.PlaybackProgressItem
 import com.cinevault.tv.network.HomeFeed
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -36,6 +39,7 @@ data class HomeRow(
 data class HomeUiState(
     val feed: HomeFeed? = null,
     val isLoading: Boolean = true,
+    val isFromCache: Boolean = false,
     val errorMessage: String? = null,
     val category: HomeCategory = HomeCategory.HOME,
     val rows: List<HomeRow> = emptyList(),
@@ -50,6 +54,7 @@ class HomeViewModel : ViewModel() {
 
     private val _feed = MutableStateFlow<HomeFeed?>(tmdb.currentCachedHomeFeed())
     private val _isLoading = MutableStateFlow(_feed.value == null)
+    private val _isFromCache = MutableStateFlow(false)
     private val _errorMessage = MutableStateFlow<String?>(null)
     private val _category = MutableStateFlow(HomeCategory.HOME)
 
@@ -57,10 +62,17 @@ class HomeViewModel : ViewModel() {
     val pendingFocusRestoreKey: StateFlow<String?> = _pendingFocusRestoreKey.asStateFlow()
 
     private var lastLoadedApiKey: String? = null
+    private var loadJob: Job? = null
+    private var remainingJob: Job? = null
+    private var remainingPending = false
+    private var remainingPriority = "home"
+    private var remainingBypassHttpCache = false
+    private var hasNetworkRefreshCompleted = false
 
     private data class FeedDataState(
         val feed: HomeFeed?,
         val isLoading: Boolean,
+        val isFromCache: Boolean,
         val errorMessage: String?,
         val category: HomeCategory
     )
@@ -76,10 +88,11 @@ class HomeViewModel : ViewModel() {
     private val feedDataFlow = combine(
         _feed,
         _isLoading,
+        _isFromCache,
         _errorMessage,
         _category
-    ) { feed, isLoading, errorMessage, category ->
-        FeedDataState(feed, isLoading, errorMessage, category)
+    ) { feed, isLoading, isFromCache, errorMessage, category ->
+        FeedDataState(feed, isLoading, isFromCache, errorMessage, category)
     }
 
     private val librarySignalsFlow = combine(
@@ -121,6 +134,7 @@ class HomeViewModel : ViewModel() {
         HomeUiState(
             feed = feed,
             isLoading = feedState.isLoading,
+            isFromCache = feedState.isFromCache,
             errorMessage = err,
             category = category,
             rows = rows,
@@ -134,7 +148,8 @@ class HomeViewModel : ViewModel() {
             started = SharingStarted.WhileSubscribed(5000L),
             initialValue = HomeUiState(
                 feed = _feed.value,
-                isLoading = _isLoading.value
+                isLoading = _isLoading.value,
+                isFromCache = _isFromCache.value
             )
         )
 
@@ -142,8 +157,12 @@ class HomeViewModel : ViewModel() {
         viewModelScope.launch {
             tmdb.userApiKey.collect { key ->
                 if (lastLoadedApiKey != key || _feed.value == null) {
+                    val keyChanged = lastLoadedApiKey != null && lastLoadedApiKey != key
                     lastLoadedApiKey = key
-                    loadFeed(forceRefresh = false)
+                    if (keyChanged) {
+                        hasNetworkRefreshCompleted = false
+                    }
+                    loadFeed(forceRefresh = keyChanged)
                 }
             }
         }
@@ -152,28 +171,97 @@ class HomeViewModel : ViewModel() {
     fun selectCategory(category: HomeCategory) {
         if (_category.value != category) {
             _category.value = category
+            requestRemainingRows()
         }
     }
 
+    fun requestRemainingRows() {
+        val current = _feed.value ?: return
+        if (!remainingPending && current.isFullFeed) return
+        if (remainingJob?.isActive == true && !remainingPending) return
+        remainingPending = false
+        val previousJob = remainingJob
+        val priority = remainingPriority
+        val bypass = remainingBypassHttpCache
+        remainingJob = viewModelScope.launch {
+            try {
+                val full = tmdb.fetchRemainingHomeFeed(base = current, priority = priority, bypassHttpCache = bypass)
+                _feed.value = full
+                _isFromCache.value = false
+                hasNetworkRefreshCompleted = true
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Keep initial rows visible if deferred lower-fold refresh fails.
+            }
+        }
+        previousJob?.cancel()
+    }
+
     fun loadFeed(forceRefresh: Boolean = false) {
-        viewModelScope.launch {
-            val cached = if (!forceRefresh) tmdb.currentCachedHomeFeed() else null
-            if (cached != null) {
-                _feed.value = cached
+        loadJob?.cancel()
+        remainingJob?.cancel()
+        remainingPending = false
+        val priority = _category.value.name.lowercase()
+        loadJob = viewModelScope.launch {
+            if (!tmdb.hasKey) {
+                _feed.value = null
+                _isFromCache.value = false
                 _isLoading.value = false
-                _errorMessage.value = null
+                _errorMessage.value = "TMDB API Key missing. Please add your free TMDB API key in Settings."
                 return@launch
             }
-            if (_feed.value == null || forceRefresh) {
+
+            if (!forceRefresh) {
+                val mem = tmdb.currentCachedHomeFeed()
+                if (mem != null) {
+                    _feed.value = mem
+                    _isLoading.value = false
+                    _errorMessage.value = null
+                    if (hasNetworkRefreshCompleted && mem.isFullFeed) {
+                        return@launch
+                    }
+                } else {
+                    if (_feed.value == null) _isLoading.value = true
+                    val disk = tmdb.loadCachedHomeFeedFromDisk()
+                    if (disk != null) {
+                        _feed.value = disk
+                        _isFromCache.value = true
+                        _isLoading.value = false
+                        _errorMessage.value = null
+                    }
+                }
+            } else {
                 _isLoading.value = true
+                _errorMessage.value = null
             }
-            _errorMessage.value = null
+
             try {
-                _feed.value = tmdb.fetchHomeFeed(forceRefresh = forceRefresh)
+                val initial = tmdb.fetchInitialHomeFeed(priority = priority, bypassHttpCache = forceRefresh)
+                _feed.value = initial
+                _isFromCache.value = false
+                _errorMessage.value = null
+                _isLoading.value = false
+
+                // Defer the remaining lower-fold rows briefly so above-the-fold posters decode first;
+                // scrolling down or switching tabs calls requestRemainingRows() to load immediately.
+                remainingPending = true
+                remainingPriority = priority
+                remainingBypassHttpCache = forceRefresh
+                remainingJob = viewModelScope.launch {
+                    delay(1200L)
+                    if (remainingPending) {
+                        requestRemainingRows()
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                _errorMessage.value = e.localizedMessage ?: "Failed to load TMDB feed."
+                if (_feed.value == null) {
+                    _errorMessage.value = e.localizedMessage ?: "Failed to load TMDB feed."
+                }
+                _isLoading.value = false
             }
-            _isLoading.value = false
         }
     }
 

@@ -14,9 +14,10 @@ import com.cinevault.tv.model.PersonDetail
 import com.cinevault.tv.model.SeasonInfo
 import com.cinevault.tv.model.ShowDetail
 import com.cinevault.tv.model.VideoItem
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -24,35 +25,41 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import okhttp3.CacheControl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import java.io.File
 import java.io.IOException
+import java.security.MessageDigest
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 
 @Immutable
+@Serializable
 data class HomeFeed(
-    val hero: MovieDetail?,
-    val heroes: List<MovieDetail>,
-    val trending: List<MediaItem>,
-    val popularMovies: List<MediaItem>,
-    val popularTV: List<MediaItem>,
-    val nowPlaying: List<MediaItem>,
-    val topRated: List<MediaItem>,
-    val topTV: List<MediaItem>,
-    val actionMovies: List<MediaItem>,
-    val sciFiMovies: List<MediaItem>,
-    val animationMovies: List<MediaItem>,
-    val thrillerMovies: List<MediaItem>,
-    val comedyMovies: List<MediaItem>,
-    val horrorMovies: List<MediaItem>,
+    val hero: MovieDetail? = null,
+    val heroes: List<MovieDetail> = emptyList(),
+    val trending: List<MediaItem> = emptyList(),
+    val popularMovies: List<MediaItem> = emptyList(),
+    val popularTV: List<MediaItem> = emptyList(),
+    val nowPlaying: List<MediaItem> = emptyList(),
+    val topRated: List<MediaItem> = emptyList(),
+    val topTV: List<MediaItem> = emptyList(),
+    val actionMovies: List<MediaItem> = emptyList(),
+    val sciFiMovies: List<MediaItem> = emptyList(),
+    val animationMovies: List<MediaItem> = emptyList(),
+    val thrillerMovies: List<MediaItem> = emptyList(),
+    val comedyMovies: List<MediaItem> = emptyList(),
+    val horrorMovies: List<MediaItem> = emptyList(),
     val trendingTV: List<MediaItem> = emptyList(),
     val dramaTV: List<MediaItem> = emptyList(),
     val comedyTV: List<MediaItem> = emptyList(),
     val sciFiTV: List<MediaItem> = emptyList(),
-    val crimeTV: List<MediaItem> = emptyList()
+    val crimeTV: List<MediaItem> = emptyList(),
+    val isFullFeed: Boolean = true
 )
 
 @Immutable
@@ -77,8 +84,19 @@ data class PersonDetailBundle(
     val credits: List<MediaItem>
 )
 
-class TMDBService(context: Context) {
-    private val prefs = context.getSharedPreferences("cinevault_prefs", Context.MODE_PRIVATE)
+class TMDBService(
+    context: Context,
+    private val okHttpClientProvider: () -> OkHttpClient = {
+        OkHttpClient.Builder()
+            .connectTimeout(12, TimeUnit.SECONDS)
+            .readTimeout(15, TimeUnit.SECONDS)
+            .callTimeout(15, TimeUnit.SECONDS)
+            .build()
+    }
+) {
+    private val appContext = context.applicationContext
+    private val prefs by lazy { appContext.getSharedPreferences("cinevault_prefs", Context.MODE_PRIVATE) }
+    private val homeFeedCacheFile = File(appContext.filesDir, "home_feed_cache_v1.json")
     private val keyPref = "user_tmdb_key"
 
     private val _userApiKey = MutableStateFlow(prefs.getString(keyPref, "") ?: "")
@@ -90,16 +108,58 @@ class TMDBService(context: Context) {
     val hasKey: Boolean
         get() = effectiveKey.isNotEmpty()
 
+    @Volatile
     private var cachedHomeFeedKey: String? = null
+    @Volatile
     private var cachedHomeFeed: HomeFeed? = null
 
     private val movieDetailCache = LruCache<Int, MovieDetailBundle>(60)
     private val tvDetailCache = LruCache<Int, TVDetailBundle>(60)
     private val recommendationsCache = LruCache<String, List<MediaItem>>(60)
     private val runtimeLabelCache = LruCache<String, String>(120)
+    private val personDetailCache = LruCache<Int, PersonDetailBundle>(30)
+    private val seasonEpisodesCache = LruCache<String, List<EpisodeItem>>(40)
+    private val imdbIdCache = LruCache<String, String>(120)
+    private val videosCache = LruCache<String, List<VideoItem>>(80)
+    private val quickEnrichmentCache = LruCache<String, QuickCardEnrichment>(100)
 
     fun currentCachedHomeFeed(): HomeFeed? =
         if (cachedHomeFeedKey == effectiveKey) cachedHomeFeed else null
+
+    suspend fun loadCachedHomeFeedFromDisk(): HomeFeed? = withContext(Dispatchers.IO) {
+        val keySnapshot = effectiveKey
+        if (keySnapshot.isEmpty() || !homeFeedCacheFile.exists()) return@withContext null
+        runCatching {
+            val raw = homeFeedCacheFile.readText()
+            val envelope = json.decodeFromString<CachedHomeFeedEnvelope>(raw)
+            if (envelope.keyHash != hashApiKey(keySnapshot)) return@withContext null
+            cachedHomeFeedKey = keySnapshot
+            cachedHomeFeed = envelope.feed
+            envelope.feed
+        }.getOrNull()
+    }
+
+    private suspend fun saveHomeFeedToDisk(keySnapshot: String, feed: HomeFeed) = withContext(Dispatchers.IO) {
+        if (keySnapshot.isEmpty()) return@withContext
+        runCatching {
+            val envelope = CachedHomeFeedEnvelope(
+                keyHash = hashApiKey(keySnapshot),
+                savedAtMillis = System.currentTimeMillis(),
+                feed = feed
+            )
+            val tmp = File(appContext.filesDir, "home_feed_cache_v1.json.tmp")
+            tmp.writeText(json.encodeToString(envelope))
+            if (!tmp.renameTo(homeFeedCacheFile)) {
+                homeFeedCacheFile.writeText(tmp.readText())
+                tmp.delete()
+            }
+        }
+    }
+
+    private fun hashApiKey(key: String): String {
+        val digest = MessageDigest.getInstance("SHA-256").digest(key.toByteArray())
+        return digest.joinToString("") { String.format(Locale.US, "%02x", it) }
+    }
 
     fun cachedMovieDetail(id: Int): MovieDetailBundle? = movieDetailCache.get(id)
 
@@ -130,25 +190,37 @@ class TMDBService(context: Context) {
         prefs.edit().putString(keyPref, trimmed).apply()
         cachedHomeFeed = null
         cachedHomeFeedKey = null
+        runCatching { homeFeedCacheFile.delete() }
         movieDetailCache.evictAll()
         tvDetailCache.evictAll()
         recommendationsCache.evictAll()
         runtimeLabelCache.evictAll()
+        personDetailCache.evictAll()
+        seasonEpisodesCache.evictAll()
+        imdbIdCache.evictAll()
+        videosCache.evictAll()
+        quickEnrichmentCache.evictAll()
         _userApiKey.value = trimmed
     }
 
     private val baseUrl = "https://api.themoviedb.org/3"
 
-    private val json = Json {
-        ignoreUnknownKeys = true
-        coerceInputValues = true
-        isLenient = true
+    private val json by lazy {
+        Json {
+            ignoreUnknownKeys = true
+            coerceInputValues = true
+            isLenient = true
+        }
     }
 
-    private val client = OkHttpClient.Builder()
-        .connectTimeout(20, TimeUnit.SECONDS)
-        .readTimeout(20, TimeUnit.SECONDS)
-        .build()
+    private val client: OkHttpClient by lazy(okHttpClientProvider)
+
+    @Serializable
+    private data class CachedHomeFeedEnvelope(
+        val keyHash: String,
+        val savedAtMillis: Long,
+        val feed: HomeFeed
+    )
 
     @Serializable
     private data class PagedMedia(val results: List<MediaItem> = emptyList())
@@ -211,26 +283,6 @@ class TMDBService(context: Context) {
     private data class RuntimePayload(
         val runtime: Int? = null,
         @SerialName("number_of_seasons") val numberOfSeasons: Int? = null
-    )
-
-    @Serializable
-    private data class HeroMoviePayload(
-        val id: Int,
-        val title: String,
-        val tagline: String? = null,
-        val overview: String? = null,
-        @SerialName("poster_path") val posterPath: String? = null,
-        @SerialName("backdrop_path") val backdropPath: String? = null,
-        @SerialName("release_date") val releaseDate: String? = null,
-        val runtime: Int? = null,
-        @SerialName("vote_average") val voteAverage: Double? = null,
-        val genres: List<Genre>? = null,
-        val status: String? = null,
-        val budget: Long? = null,
-        val revenue: Long? = null,
-        @SerialName("imdb_id") val imdbId: String? = null,
-        @SerialName("external_ids") val externalIds: ExternalIDs? = null,
-        val images: TMDBImagesBlock? = null
     )
 
     @Serializable
@@ -312,10 +364,11 @@ class TMDBService(context: Context) {
         @SerialName("combined_credits") val combinedCredits: CombinedCredits? = null
     )
 
-    private suspend inline fun <reified T> tmdbGet(
+    private suspend fun tmdbGetRaw(
         endpoint: String,
-        params: Map<String, String> = emptyMap()
-    ): T = withContext(Dispatchers.IO) {
+        params: Map<String, String> = emptyMap(),
+        bypassHttpCache: Boolean = false
+    ): String = withContext(Dispatchers.IO) {
         val key = effectiveKey
         if (key.isEmpty()) {
             throw IOException("TMDB API Key missing. Please add your free TMDB API key in Settings.")
@@ -334,160 +387,181 @@ class TMDBService(context: Context) {
         if (isBearer) {
             reqBuilder.header("Authorization", "Bearer $key")
         }
-
-        client.newCall(reqBuilder.build()).execute().use { response ->
-            if (!response.isSuccessful) {
-                if (response.code == 401) {
-                    throw IOException("Invalid TMDB API key or token (HTTP 401).")
-                }
-                throw IOException("TMDB error HTTP ${response.code}")
-            }
-            val body = response.body?.string() ?: throw IOException("Empty TMDB response")
-            json.decodeFromString<T>(body)
+        if (bypassHttpCache) {
+            reqBuilder.cacheControl(CacheControl.FORCE_NETWORK)
         }
+
+        val call = client.newCall(reqBuilder.build())
+        val cancelHandle = kotlin.coroutines.coroutineContext[Job]?.invokeOnCompletion { cause ->
+            if (cause is CancellationException) {
+                runCatching { call.cancel() }
+            }
+        }
+        try {
+            call.execute().use { response ->
+                if (!response.isSuccessful) {
+                    if (response.code == 401) {
+                        throw IOException("Invalid TMDB API key or token (HTTP 401).")
+                    }
+                    throw IOException("TMDB error HTTP ${response.code}")
+                }
+                response.body?.string() ?: throw IOException("Empty TMDB response")
+            }
+        } finally {
+            cancelHandle?.dispose()
+        }
+    }
+
+    private suspend inline fun <reified T> tmdbGet(
+        endpoint: String,
+        params: Map<String, String> = emptyMap(),
+        bypassHttpCache: Boolean = false
+    ): T = withContext(Dispatchers.IO) {
+        val body = tmdbGetRaw(endpoint, params, bypassHttpCache)
+        json.decodeFromString<T>(body)
+    }
+
+    private data class FeedSlot(
+        val slug: String,
+        val endpoint: String,
+        val params: Map<String, String> = emptyMap(),
+        val tagType: String? = null
+    )
+
+    private val allFeedSlots = listOf(
+        FeedSlot("trending", "/trending/all/week"),
+        FeedSlot("popularMovies", "/movie/popular", mapOf("page" to "1"), "movie"),
+        FeedSlot("popularTV", "/tv/popular", mapOf("page" to "1"), "tv"),
+        FeedSlot("nowPlaying", "/movie/now_playing", tagType = "movie"),
+        FeedSlot("topRated", "/movie/top_rated", tagType = "movie"),
+        FeedSlot("topTV", "/tv/top_rated", tagType = "tv"),
+        FeedSlot("actionMovies", "/discover/movie", mapOf("with_genres" to "28", "sort_by" to "popularity.desc"), "movie"),
+        FeedSlot("sciFiMovies", "/discover/movie", mapOf("with_genres" to "878", "sort_by" to "popularity.desc"), "movie"),
+        FeedSlot("animationMovies", "/discover/movie", mapOf("with_genres" to "16", "sort_by" to "popularity.desc"), "movie"),
+        FeedSlot("thrillerMovies", "/discover/movie", mapOf("with_genres" to "53", "sort_by" to "popularity.desc"), "movie"),
+        FeedSlot("comedyMovies", "/discover/movie", mapOf("with_genres" to "35", "sort_by" to "popularity.desc"), "movie"),
+        FeedSlot("horrorMovies", "/discover/movie", mapOf("with_genres" to "27", "sort_by" to "popularity.desc"), "movie"),
+        FeedSlot("trendingTV", "/trending/tv/week", tagType = "tv"),
+        FeedSlot("dramaTV", "/discover/tv", mapOf("with_genres" to "18", "sort_by" to "popularity.desc"), "tv"),
+        FeedSlot("comedyTV", "/discover/tv", mapOf("with_genres" to "35", "sort_by" to "popularity.desc"), "tv"),
+        FeedSlot("sciFiTV", "/discover/tv", mapOf("with_genres" to "10765", "sort_by" to "popularity.desc"), "tv"),
+        FeedSlot("crimeTV", "/discover/tv", mapOf("with_genres" to "80", "sort_by" to "popularity.desc"), "tv")
+    )
+
+    private fun initialSlugsFor(priority: String): Set<String> = when (priority.lowercase(Locale.US)) {
+        "shows" -> setOf("trendingTV", "popularTV", "dramaTV")
+        "movies" -> setOf("trending", "nowPlaying", "popularMovies")
+        else -> setOf("trending", "popularMovies", "popularTV")
+    }
+
+    private fun mergeSlots(base: HomeFeed, results: Map<String, List<MediaItem>>, isFullFeed: Boolean): HomeFeed =
+        base.copy(
+            trending = results["trending"] ?: base.trending,
+            popularMovies = results["popularMovies"] ?: base.popularMovies,
+            popularTV = results["popularTV"] ?: base.popularTV,
+            nowPlaying = results["nowPlaying"] ?: base.nowPlaying,
+            topRated = results["topRated"] ?: base.topRated,
+            topTV = results["topTV"] ?: base.topTV,
+            actionMovies = results["actionMovies"] ?: base.actionMovies,
+            sciFiMovies = results["sciFiMovies"] ?: base.sciFiMovies,
+            animationMovies = results["animationMovies"] ?: base.animationMovies,
+            thrillerMovies = results["thrillerMovies"] ?: base.thrillerMovies,
+            comedyMovies = results["comedyMovies"] ?: base.comedyMovies,
+            horrorMovies = results["horrorMovies"] ?: base.horrorMovies,
+            trendingTV = results["trendingTV"] ?: base.trendingTV,
+            dramaTV = results["dramaTV"] ?: base.dramaTV,
+            comedyTV = results["comedyTV"] ?: base.comedyTV,
+            sciFiTV = results["sciFiTV"] ?: base.sciFiTV,
+            crimeTV = results["crimeTV"] ?: base.crimeTV,
+            isFullFeed = isFullFeed
+        )
+
+    private suspend fun fetchSlots(
+        slots: List<FeedSlot>,
+        bypassHttpCache: Boolean
+    ): Pair<Map<String, List<MediaItem>>, Throwable?> = coroutineScope {
+        val deferred = slots.map { slot ->
+            slot to async {
+                try {
+                    val res = tmdbGet<PagedMedia>(slot.endpoint, slot.params, bypassHttpCache)
+                    Result.success(slot.tagType?.let { tagMediaType(res.results, it) } ?: res.results)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (t: Throwable) {
+                    Result.failure(t)
+                }
+            }
+        }
+        val map = LinkedHashMap<String, List<MediaItem>>(slots.size)
+        var firstError: Throwable? = null
+        for ((slot, def) in deferred) {
+            val outcome = def.await()
+            outcome.onSuccess { map[slot.slug] = it }
+                .onFailure {
+                    if (it is CancellationException) throw it
+                    if (firstError == null) firstError = it
+                }
+        }
+        map to firstError
+    }
+
+    /**
+     * Fetches only the first 3 above-the-fold rows for [priority] in parallel so the Home
+     * screen paints quickly without waiting on all 17 rows or the unused 6-hero detail wave.
+     */
+    suspend fun fetchInitialHomeFeed(
+        priority: String = "home",
+        bypassHttpCache: Boolean = false
+    ): HomeFeed {
+        val keySnapshot = effectiveKey
+        if (keySnapshot.isEmpty()) {
+            throw IOException("TMDB API Key missing. Please add your free TMDB API key in Settings.")
+        }
+        val slugs = initialSlugsFor(priority)
+        val slots = allFeedSlots.filter { it.slug in slugs }
+        val (fetched, firstError) = fetchSlots(slots, bypassHttpCache)
+        if (fetched.isEmpty() && firstError != null) {
+            throw firstError
+        }
+        val existing = currentCachedHomeFeed()
+        val base = existing ?: HomeFeed(isFullFeed = false)
+        val merged = mergeSlots(base, fetched, isFullFeed = existing?.isFullFeed == true && !bypassHttpCache)
+        cachedHomeFeedKey = keySnapshot
+        cachedHomeFeed = merged
+        if (existing == null || !existing.isFullFeed) {
+            saveHomeFeedToDisk(keySnapshot, merged)
+        }
+        return merged
+    }
+
+    /**
+     * Lazily loads the remaining lower-fold catalog rows and persists the full feed to disk.
+     */
+    suspend fun fetchRemainingHomeFeed(
+        base: HomeFeed,
+        priority: String = "home",
+        bypassHttpCache: Boolean = false
+    ): HomeFeed {
+        val keySnapshot = effectiveKey
+        if (keySnapshot.isEmpty()) return base
+        val alreadyFetched = initialSlugsFor(priority)
+        val remaining = allFeedSlots.filterNot { it.slug in alreadyFetched }
+        val (fetched, _) = fetchSlots(remaining, bypassHttpCache)
+        val latestBase = currentCachedHomeFeed() ?: base
+        val merged = mergeSlots(latestBase, fetched, isFullFeed = true)
+        cachedHomeFeedKey = keySnapshot
+        cachedHomeFeed = merged
+        saveHomeFeedToDisk(keySnapshot, merged)
+        return merged
     }
 
     suspend fun fetchHomeFeed(forceRefresh: Boolean = false): HomeFeed {
         val keySnapshot = effectiveKey
-        if (!forceRefresh && cachedHomeFeed != null && cachedHomeFeedKey == keySnapshot) {
+        if (!forceRefresh && cachedHomeFeed?.isFullFeed == true && cachedHomeFeedKey == keySnapshot) {
             return cachedHomeFeed!!
         }
-        val fresh = coroutineScope {
-        val trendingDef = async { tmdbGet<PagedMedia>("/trending/all/week") }
-        val popularMoviesDef = async { tmdbGet<PagedMedia>("/movie/popular", mapOf("page" to "1")) }
-        val popularTVDef = async { tmdbGet<PagedMedia>("/tv/popular", mapOf("page" to "1")) }
-        val nowPlayingDef = async { tmdbGet<PagedMedia>("/movie/now_playing") }
-        val topRatedDef = async { tmdbGet<PagedMedia>("/movie/top_rated") }
-        val topTVDef = async { tmdbGet<PagedMedia>("/tv/top_rated") }
-
-        val actionDef = async {
-            tmdbGet<PagedMedia>("/discover/movie", mapOf("with_genres" to "28", "sort_by" to "popularity.desc"))
-        }
-        val sciFiDef = async {
-            tmdbGet<PagedMedia>("/discover/movie", mapOf("with_genres" to "878", "sort_by" to "popularity.desc"))
-        }
-        val animationDef = async {
-            tmdbGet<PagedMedia>("/discover/movie", mapOf("with_genres" to "16", "sort_by" to "popularity.desc"))
-        }
-        val thrillerDef = async {
-            tmdbGet<PagedMedia>("/discover/movie", mapOf("with_genres" to "53", "sort_by" to "popularity.desc"))
-        }
-        val comedyDef = async {
-            tmdbGet<PagedMedia>("/discover/movie", mapOf("with_genres" to "35", "sort_by" to "popularity.desc"))
-        }
-        val horrorDef = async {
-            tmdbGet<PagedMedia>("/discover/movie", mapOf("with_genres" to "27", "sort_by" to "popularity.desc"))
-        }
-        val trendingTVDef = async {
-            runCatching { tmdbGet<PagedMedia>("/trending/tv/week") }.getOrDefault(PagedMedia())
-        }
-        val dramaTVDef = async {
-            runCatching {
-                tmdbGet<PagedMedia>("/discover/tv", mapOf("with_genres" to "18", "sort_by" to "popularity.desc"))
-            }.getOrDefault(PagedMedia())
-        }
-        val comedyTVDef = async {
-            runCatching {
-                tmdbGet<PagedMedia>("/discover/tv", mapOf("with_genres" to "35", "sort_by" to "popularity.desc"))
-            }.getOrDefault(PagedMedia())
-        }
-        val sciFiTVDef = async {
-            runCatching {
-                tmdbGet<PagedMedia>("/discover/tv", mapOf("with_genres" to "10765", "sort_by" to "popularity.desc"))
-            }.getOrDefault(PagedMedia())
-        }
-        val crimeTVDef = async {
-            runCatching {
-                tmdbGet<PagedMedia>("/discover/tv", mapOf("with_genres" to "80", "sort_by" to "popularity.desc"))
-            }.getOrDefault(PagedMedia())
-        }
-
-        val trending = trendingDef.await()
-        val popularMovies = popularMoviesDef.await()
-        val popularTV = popularTVDef.await()
-        val nowPlaying = nowPlayingDef.await()
-        val topRated = topRatedDef.await()
-        val topTV = topTVDef.await()
-        val action = actionDef.await()
-        val sciFi = sciFiDef.await()
-        val animation = animationDef.await()
-        val thriller = thrillerDef.await()
-        val comedy = comedyDef.await()
-        val horror = horrorDef.await()
-        val trendingTV = trendingTVDef.await()
-        val dramaTV = dramaTVDef.await()
-        val comedyTV = comedyTVDef.await()
-        val sciFiTV = sciFiTVDef.await()
-        val crimeTV = crimeTVDef.await()
-
-        val candidateIds = mutableListOf<Int>()
-        for (item in (trending.results + popularMovies.results)) {
-            if (item.posterPath != null && (item.mediaType == "movie" || item.title != null)) {
-                if (!candidateIds.contains(item.id)) {
-                    candidateIds.add(item.id)
-                }
-            }
-            if (candidateIds.size >= 6) break
-        }
-
-        val heroList = candidateIds.map { id ->
-            async {
-                runCatching {
-                    val payload = tmdbGet<HeroMoviePayload>(
-                        endpoint = "/movie/$id",
-                        params = mapOf(
-                            "append_to_response" to "external_ids,images",
-                            "include_image_language" to "en,null"
-                        )
-                    )
-                    MovieDetail(
-                        id = payload.id,
-                        title = payload.title,
-                        tagline = payload.tagline,
-                        overview = payload.overview,
-                        posterPath = payload.posterPath,
-                        backdropPath = payload.backdropPath,
-                        releaseDate = payload.releaseDate,
-                        runtime = payload.runtime,
-                        voteAverage = payload.voteAverage,
-                        genres = payload.genres,
-                        status = payload.status,
-                        budget = payload.budget,
-                        revenue = payload.revenue,
-                        imdbId = payload.imdbId,
-                        externalIds = payload.externalIds,
-                        logoPath = selectBestLogoPath(payload.images?.logos),
-                        textlessPosterPath = selectBestTextlessPosterPath(payload.images?.posters)
-                    )
-                }.getOrNull()
-            }
-        }.awaitAll().filterNotNull()
-
-        HomeFeed(
-            hero = heroList.firstOrNull(),
-            heroes = heroList,
-            trending = trending.results,
-            popularMovies = tagMediaType(popularMovies.results, "movie"),
-            popularTV = tagMediaType(popularTV.results, "tv"),
-            nowPlaying = tagMediaType(nowPlaying.results, "movie"),
-            topRated = tagMediaType(topRated.results, "movie"),
-            topTV = tagMediaType(topTV.results, "tv"),
-            actionMovies = tagMediaType(action.results, "movie"),
-            sciFiMovies = tagMediaType(sciFi.results, "movie"),
-            animationMovies = tagMediaType(animation.results, "movie"),
-            thrillerMovies = tagMediaType(thriller.results, "movie"),
-            comedyMovies = tagMediaType(comedy.results, "movie"),
-            horrorMovies = tagMediaType(horror.results, "movie"),
-            trendingTV = tagMediaType(trendingTV.results, "tv"),
-            dramaTV = tagMediaType(dramaTV.results, "tv"),
-            comedyTV = tagMediaType(comedyTV.results, "tv"),
-            sciFiTV = tagMediaType(sciFiTV.results, "tv"),
-            crimeTV = tagMediaType(crimeTV.results, "tv")
-        )
-        }
-        cachedHomeFeedKey = keySnapshot
-        cachedHomeFeed = fresh
-        return fresh
+        val initial = fetchInitialHomeFeed(priority = "home", bypassHttpCache = forceRefresh)
+        return fetchRemainingHomeFeed(base = initial, priority = "home", bypassHttpCache = forceRefresh)
     }
 
     private fun tagMediaType(items: List<MediaItem>, type: String): List<MediaItem> =
@@ -653,8 +727,12 @@ class TMDBService(context: Context) {
 
     suspend fun fetchVideos(tmdbId: Int, mediaType: MediaType): List<VideoItem> {
         if (mediaType == MediaType.PERSON || tmdbId <= 0 || !hasKey) return emptyList()
-        val endpoint = if (mediaType == MediaType.TV) "/tv/$tmdbId/videos" else "/movie/$tmdbId/videos"
-        return tmdbGet<VideosBlock>(endpoint).results
+        val type = if (mediaType == MediaType.TV) "tv" else "movie"
+        val cacheKey = "$type:$tmdbId"
+        videosCache.get(cacheKey)?.let { return it }
+        val results = tmdbGet<VideosBlock>("/$type/$tmdbId/videos").results
+        videosCache.put(cacheKey, results)
+        return results
     }
 
     @Immutable
@@ -669,7 +747,10 @@ class TMDBService(context: Context) {
 
     suspend fun fetchQuickCardEnrichment(tmdbId: Int, mediaType: MediaType): QuickCardEnrichment? {
         if (mediaType == MediaType.PERSON || tmdbId <= 0 || !hasKey) return null
-        return if (mediaType == MediaType.TV) {
+        val type = if (mediaType == MediaType.TV) "tv" else "movie"
+        val cacheKey = "$type:$tmdbId"
+        quickEnrichmentCache.get(cacheKey)?.let { return it }
+        val result = if (mediaType == MediaType.TV) {
             val payload = tmdbGet<TVAppendPayload>(
                 endpoint = "/tv/$tmdbId",
                 params = mapOf(
@@ -688,7 +769,7 @@ class TMDBService(context: Context) {
             }
             QuickCardEnrichment(
                 logoUrl = selectBestLogoPath(payload.images?.logos)?.let { "https://image.tmdb.org/t/p/w500$it" },
-                backdropUrl = payload.backdropPath?.takeIf { it.isNotBlank() }?.let { "https://image.tmdb.org/t/p/w1280$it" },
+                backdropUrl = payload.backdropPath?.takeIf { it.isNotBlank() }?.let { "https://image.tmdb.org/t/p/w780$it" },
                 certification = selectTVCertification(payload.contentRatings?.results),
                 runtimeOrSeasons = seasonText,
                 genres = payload.genres.orEmpty().map { it.name }.filter { it.isNotBlank() }.take(3),
@@ -709,13 +790,15 @@ class TMDBService(context: Context) {
             }
             QuickCardEnrichment(
                 logoUrl = selectBestLogoPath(payload.images?.logos)?.let { "https://image.tmdb.org/t/p/w500$it" },
-                backdropUrl = payload.backdropPath?.takeIf { it.isNotBlank() }?.let { "https://image.tmdb.org/t/p/w1280$it" },
+                backdropUrl = payload.backdropPath?.takeIf { it.isNotBlank() }?.let { "https://image.tmdb.org/t/p/w780$it" },
                 certification = selectMovieCertification(payload.releaseDates?.results),
                 runtimeOrSeasons = runtimeText,
                 genres = payload.genres.orEmpty().map { it.name }.filter { it.isNotBlank() }.take(3),
                 overview = payload.overview?.takeIf { it.isNotBlank() }
             )
         }
+        quickEnrichmentCache.put(cacheKey, result)
+        return result
     }
 
     fun selectBestTrailer(
@@ -740,10 +823,16 @@ class TMDBService(context: Context) {
         ).firstOrNull()
     }
 
-    suspend fun fetchSeasonEpisodes(tvId: Int, season: Int): List<EpisodeItem> =
-        tmdbGet<SeasonResponse>("/tv/$tvId/season/$season").episodes
+    suspend fun fetchSeasonEpisodes(tvId: Int, season: Int): List<EpisodeItem> {
+        val cacheKey = "$tvId:$season"
+        seasonEpisodesCache.get(cacheKey)?.let { return it }
+        val episodes = tmdbGet<SeasonResponse>("/tv/$tvId/season/$season").episodes
+        seasonEpisodesCache.put(cacheKey, episodes)
+        return episodes
+    }
 
     suspend fun fetchPersonDetail(id: Int): PersonDetailBundle {
+        personDetailCache.get(id)?.let { return it }
         val payload = tmdbGet<PersonPayload>(
             endpoint = "/person/$id",
             params = mapOf("append_to_response" to "combined_credits")
@@ -770,13 +859,31 @@ class TMDBService(context: Context) {
             }
         }
         credits.sortByDescending { it.voteAverage ?: 0.0 }
-        return PersonDetailBundle(person = person, credits = credits.take(24))
+        val bundle = PersonDetailBundle(person = person, credits = credits.take(24))
+        personDetailCache.put(id, bundle)
+        return bundle
     }
 
     suspend fun resolveImdbId(tmdbId: Int, mediaType: MediaType): String? {
         if (mediaType == MediaType.PERSON || tmdbId <= 0) return null
-        val path = if (mediaType == MediaType.TV) "/tv/$tmdbId/external_ids" else "/movie/$tmdbId/external_ids"
-        return runCatching { tmdbGet<ExternalIDs>(path).imdbId }.getOrNull()
+        val type = if (mediaType == MediaType.TV) "tv" else "movie"
+        val cacheKey = "$type:$tmdbId"
+        imdbIdCache.get(cacheKey)?.let { return it.takeIf { id -> id.isNotEmpty() } }
+        val fromDetail = if (mediaType == MediaType.TV) {
+            tvDetailCache.get(tmdbId)?.detail?.resolvedImdbId
+        } else {
+            movieDetailCache.get(tmdbId)?.detail?.resolvedImdbId
+        }
+        if (!fromDetail.isNullOrBlank()) {
+            imdbIdCache.put(cacheKey, fromDetail)
+            return fromDetail
+        }
+        val path = "/$type/$tmdbId/external_ids"
+        val resolved = runCatching { tmdbGet<ExternalIDs>(path).imdbId }.getOrNull()
+        if (!resolved.isNullOrBlank()) {
+            imdbIdCache.put(cacheKey, resolved)
+        }
+        return resolved
     }
 
     suspend fun testKey(candidateKey: String): Pair<Boolean, String> = withContext(Dispatchers.IO) {
@@ -824,18 +931,6 @@ class TMDBService(context: Context) {
                 .thenByDescending { it.voteAverage ?: 0.0 }
                 .thenByDescending { it.aspectRatio ?: 1.0 }
         ).firstOrNull()?.filePath
-    }
-
-    private fun selectBestTextlessPosterPath(posters: List<TMDBLogoAsset>?): String? {
-        if (posters.isNullOrEmpty()) return null
-        val portrait = posters.filter { asset ->
-            val lower = asset.filePath.lowercase()
-            val ratio = asset.aspectRatio ?: 0.667
-            lower.isNotEmpty() && !lower.endsWith(".svg") && ratio < 0.9
-        }
-        val textless = portrait.filter { it.iso6391.isNullOrEmpty() }
-        val pool = textless.ifEmpty { portrait }
-        return pool.maxByOrNull { it.voteAverage ?: 0.0 }?.filePath
     }
 
     private fun selectMovieCertification(results: List<TMDBCountryRelease>?): String? {

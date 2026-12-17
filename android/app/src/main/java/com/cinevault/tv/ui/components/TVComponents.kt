@@ -34,6 +34,7 @@ import coil.compose.rememberAsyncImagePainter
 import coil.imageLoader
 import coil.request.CachePolicy
 import coil.request.ImageRequest
+import coil.size.Scale
 import com.cinevault.tv.LocalActiveSharedCardKey
 import com.cinevault.tv.LocalAnimatedVisibilityScope
 import com.cinevault.tv.LocalSharedTransitionScope
@@ -68,7 +69,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -76,8 +77,11 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.inset
 import androidx.compose.ui.graphics.graphicsLayer
+import kotlinx.coroutines.delay
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
@@ -142,7 +146,7 @@ fun Modifier.tvFocusHighlight(
     isPill: Boolean = false,
     pulseGlow: Boolean = false
 ): Modifier {
-    val scale by animateFloatAsState(
+    val scaleState = animateFloatAsState(
         targetValue = if (isFocused) focusedScale else 1f,
         animationSpec = spring(
             dampingRatio = Spring.DampingRatioMediumBouncy,
@@ -150,33 +154,35 @@ fun Modifier.tvFocusHighlight(
         ),
         label = "tvFocusScale"
     )
-    val elevation by animateDpAsState(
+    val elevationState = animateDpAsState(
         targetValue = if (isFocused) focusedElevation else restingElevation,
         animationSpec = tween(durationMillis = 180),
         label = "tvFocusElevation"
     )
-    val glowStrength by animateFloatAsState(
+    val glowStrengthState = animateFloatAsState(
         targetValue = if (isFocused) 1f else 0f,
         animationSpec = tween(durationMillis = 180),
         label = "tvFocusGlowStrength"
     )
+    val targetShape = shape
+    val resolvedAmbient = if (isFocused) glowColor.copy(alpha = 0.40f) else Color.Black
+    val resolvedSpot = if (isFocused) glowColor.copy(alpha = 0.50f) else Color.Black
 
     return this
         .zIndex(if (isFocused) 10f else 0f)
         .graphicsLayer {
-            scaleX = scale
-            scaleY = scale
+            val s = scaleState.value
+            scaleX = s
+            scaleY = s
+            shadowElevation = elevationState.value.toPx()
+            this.shape = targetShape
+            clip = false
+            ambientShadowColor = resolvedAmbient
+            spotShadowColor = resolvedSpot
         }
-        .shadow(
-            elevation = elevation,
-            shape = shape,
-            clip = false,
-            ambientColor = if (isFocused) glowColor.copy(alpha = 0.40f) else Color.Black,
-            spotColor = if (isFocused) glowColor.copy(alpha = 0.50f) else Color.Black
-        )
         .drawBehind {
-            if (glowStrength > 0.01f) {
-                val effectiveAlpha = glowStrength
+            val effectiveAlpha = glowStrengthState.value
+            if (glowColor.alpha > 0f && effectiveAlpha > 0.01f) {
                 if (isCircle) {
                     val baseRadius = size.minDimension / 2f
                     drawCircle(
@@ -242,22 +248,22 @@ fun CineInteractiveSurface(
     var isFocused by remember { mutableStateOf(false) }
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
-    val pressScale by animateFloatAsState(
+    val pressScaleState = animateFloatAsState(
         targetValue = if (isPressed && enabled && !isFocused) 0.97f else 1f,
         animationSpec = tween(durationMillis = 90),
         label = "interactivePressScale"
     )
-    val activeBgColor by animateColorAsState(
+    val activeBgColorState = animateColorAsState(
         targetValue = if (isFocused && enabled) focusedContainerColor else containerColor,
         animationSpec = tween(durationMillis = 160),
         label = "interactiveBgColor"
     )
-    val activeBorderWidth by animateDpAsState(
+    val activeBorderWidthState = animateDpAsState(
         targetValue = if (isFocused && enabled) 3.dp else borderWidth,
         animationSpec = tween(durationMillis = 160),
         label = "interactiveBorderWidth"
     )
-    val activeBorderColor by animateColorAsState(
+    val activeBorderColorState = animateColorAsState(
         targetValue = if (isFocused && enabled) Color.White else borderColor,
         animationSpec = tween(durationMillis = 160),
         label = "interactiveBorderColor"
@@ -278,18 +284,32 @@ fun CineInteractiveSurface(
                 pulseGlow = pulseGlow
             )
             .graphicsLayer {
-                scaleX = pressScale
-                scaleY = pressScale
+                val ps = pressScaleState.value
+                scaleX = ps
+                scaleY = ps
             }
             .clip(shape)
-            .background(activeBgColor, shape)
-            .then(
-                if (activeBorderWidth > 0.dp && activeBorderColor.alpha > 0f) {
-                    Modifier.border(activeBorderWidth, activeBorderColor, shape)
-                } else {
-                    Modifier
+            .drawBehind {
+                val bg = activeBgColorState.value
+                if (bg.alpha > 0f) {
+                    drawRect(bg)
                 }
-            )
+            }
+            .drawWithContent {
+                drawContent()
+                val bw = activeBorderWidthState.value.toPx()
+                val bc = activeBorderColorState.value
+                if (bw > 0f && bc.alpha > 0f && size.minDimension > bw) {
+                    val half = bw / 2f
+                    inset(half) {
+                        drawOutline(
+                            outline = shape.createOutline(size, layoutDirection, this),
+                            color = bc,
+                            style = Stroke(width = bw)
+                        )
+                    }
+                }
+            }
             .onFocusChanged { state ->
                 val focused = state.hasFocus
                 isFocused = focused
@@ -317,24 +337,9 @@ fun CineTVButton(
     accentColor: Color = CineGold,
     enabled: Boolean = true
 ) {
-    var isFocused by remember { mutableStateOf(false) }
     val container = if (isPrimary) accentColor else CineSurface
     val content = if (isPrimary) CineObsidian else CineTextPrimary
     val pillShape = RoundedCornerShape(50)
-    val borderColor by animateColorAsState(
-        targetValue = when {
-            isFocused -> Color.White
-            isPrimary -> Color.Transparent
-            else -> CineBorder
-        },
-        animationSpec = tween(durationMillis = 180),
-        label = "btnBorderColor"
-    )
-    val borderWidth by animateDpAsState(
-        targetValue = if (isFocused) 3.dp else 1.dp,
-        animationSpec = tween(durationMillis = 180),
-        label = "btnBorderWidth"
-    )
 
     CineInteractiveSurface(
         onClick = { if (enabled) onClick() },
@@ -342,13 +347,12 @@ fun CineTVButton(
         shape = pillShape,
         containerColor = if (enabled) container else container.copy(alpha = 0.55f),
         focusedContainerColor = if (isPrimary) accentColor else CineSurface.copy(alpha = 0.98f),
-        borderWidth = borderWidth,
-        borderColor = borderColor,
+        borderWidth = 1.dp,
+        borderColor = if (isPrimary) Color.Transparent else CineBorder,
         glowColor = accentColor,
         focusedScale = 1.05f,
         focusedElevation = 16.dp,
         isPill = true,
-        onFocusStateChange = { isFocused = it },
         modifier = modifier
     ) {
         Row(
@@ -380,32 +384,20 @@ fun CineTVIconButton(
     isActive: Boolean = false,
     accentColor: Color = CineGold
 ) {
-    var isFocused by remember { mutableStateOf(false) }
     val bg = if (isActive) accentColor else CineSurface.copy(alpha = 0.85f)
     val fg = if (isActive) CineObsidian else CineTextPrimary
-    val borderColor by animateColorAsState(
-        targetValue = if (isFocused) Color.White else CineBorder,
-        animationSpec = tween(durationMillis = 180),
-        label = "iconBtnBorderColor"
-    )
-    val borderWidth by animateDpAsState(
-        targetValue = if (isFocused) 3.dp else 1.dp,
-        animationSpec = tween(durationMillis = 180),
-        label = "iconBtnBorderWidth"
-    )
 
     CineInteractiveSurface(
         onClick = onClick,
         shape = CircleShape,
         containerColor = bg,
         focusedContainerColor = bg,
-        borderWidth = borderWidth,
-        borderColor = borderColor,
+        borderWidth = 1.dp,
+        borderColor = CineBorder,
         glowColor = accentColor,
         focusedScale = 1.05f,
         focusedElevation = 16.dp,
         isCircle = true,
-        onFocusStateChange = { isFocused = it },
         modifier = modifier.size(size)
     ) {
         Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
@@ -422,36 +414,20 @@ fun CineChip(
     modifier: Modifier = Modifier,
     accentColor: Color = CineGold
 ) {
-    var isFocused by remember { mutableStateOf(false) }
     val pillShape = RoundedCornerShape(50)
-    val borderColor by animateColorAsState(
-        targetValue = when {
-            isFocused -> Color.White
-            isSelected -> accentColor
-            else -> CineBorder
-        },
-        animationSpec = tween(durationMillis = 180),
-        label = "chipBorderColor"
-    )
-    val borderWidth by animateDpAsState(
-        targetValue = if (isFocused) 3.dp else 1.dp,
-        animationSpec = tween(durationMillis = 180),
-        label = "chipBorderWidth"
-    )
 
     CineInteractiveSurface(
         onClick = onClick,
         shape = pillShape,
         containerColor = if (isSelected) accentColor else CineCard,
         focusedContainerColor = if (isSelected) accentColor else CineSurface,
-        borderWidth = borderWidth,
-        borderColor = borderColor,
+        borderWidth = 1.dp,
+        borderColor = if (isSelected) accentColor else CineBorder,
         glowColor = accentColor,
         focusedScale = 1.05f,
         focusedElevation = 14.dp,
         isPill = true,
         pulseGlow = false,
-        onFocusStateChange = { isFocused = it },
         modifier = modifier
     ) {
         Text(
@@ -606,46 +582,37 @@ fun MoviePosterCardTV(
     val isCompleted = libraryEntry?.isWatched == true || progressFraction >= 0.92
     var isFocused by remember { mutableStateOf(false) }
     val cardShape = RoundedCornerShape(14.dp)
-    val borderColor by animateColorAsState(
-        targetValue = if (isFocused) Color.White else CineBorder,
-        animationSpec = tween(durationMillis = 180),
-        label = "posterBorderColor"
-    )
-    val borderWidth by animateDpAsState(
-        targetValue = if (isFocused) 3.dp else 1.dp,
-        animationSpec = tween(durationMillis = 180),
-        label = "posterBorderWidth"
-    )
-    val captionColor by animateColorAsState(
-        targetValue = if (isFocused) Color.White else CineTextPrimary,
-        animationSpec = tween(durationMillis = 180),
-        label = "posterCaptionColor"
-    )
+    val captionColor = if (isFocused) Color.White else CineTextPrimary
 
     val isMobile = LocalAppLayoutMode.current == AppLayoutMode.MOBILE
     val resolvedCardWidth = if (isMobile && cardWidth == 148.dp) 122.dp else cardWidth
+    val posterUrl = item.cardPosterURL
+    val backdropUrl = item.cardBackdropURL
 
-    // Thumbnail size ImageRequest with memory cache enabled
-    val posterImageRequest = remember(item.posterURL) {
-        item.posterURL?.let { url ->
+    // Display-sized w342 poster request with memory/disk cache enabled
+    val posterImageRequest = remember(posterUrl) {
+        posterUrl?.let { url ->
             ImageRequest.Builder(context)
                 .data(url)
                 .crossfade(true)
                 .memoryCachePolicy(CachePolicy.ENABLED)
                 .diskCachePolicy(CachePolicy.ENABLED)
-                .size(300, 450)
+                .size(342, 513)
+                .scale(Scale.FILL)
                 .build()
         }
     }
 
-    // Preload high-res backdrop when card is focused
-    LaunchedEffect(isFocused, item.backdropURL) {
-        if (isFocused && !item.backdropURL.isNullOrBlank()) {
+    // Debounced w780 backdrop preload matching DetailScreen's cache key
+    LaunchedEffect(isFocused, backdropUrl) {
+        if (isFocused && !backdropUrl.isNullOrBlank()) {
+            delay(160L)
             val preloadRequest = ImageRequest.Builder(context)
-                .data(item.backdropURL)
-                .crossfade(true)
+                .data(backdropUrl)
                 .memoryCachePolicy(CachePolicy.ENABLED)
                 .diskCachePolicy(CachePolicy.ENABLED)
+                .size(780, 439)
+                .scale(Scale.FILL)
                 .build()
             context.imageLoader.enqueue(preloadRequest)
         }
@@ -694,8 +661,8 @@ fun MoviePosterCardTV(
             shape = cardShape,
             containerColor = CineCard,
             focusedContainerColor = CineCard,
-            borderWidth = borderWidth,
-            borderColor = borderColor,
+            borderWidth = 1.dp,
+            borderColor = CineBorder,
             glowColor = accentColor,
             focusedScale = 1.05f,
             focusedElevation = 18.dp,
@@ -830,22 +797,13 @@ fun ContinueWatchingCardTV(
     val context = LocalContext.current
     var isFocused by remember { mutableStateOf(false) }
     val cardShape = RoundedCornerShape(14.dp)
-    val borderColor by animateColorAsState(
-        targetValue = if (isFocused) Color.White else CineBorder,
-        animationSpec = tween(durationMillis = 180),
-        label = "cwBorderColor"
-    )
-    val borderWidth by animateDpAsState(
-        targetValue = if (isFocused) 3.dp else 1.dp,
-        animationSpec = tween(durationMillis = 180),
-        label = "cwBorderWidth"
-    )
 
     val isMobile = LocalAppLayoutMode.current == AppLayoutMode.MOBILE
     val resolvedWidth = if (isMobile) 260.dp else 340.dp
-    val artUrl = item.backdropURL ?: item.posterURL
+    val artUrl = item.cardBackdropURL ?: item.cardPosterURL
+    val backdropUrl = item.cardBackdropURL
 
-    // Optimized 16:9 thumbnail ImageRequest
+    // Display-sized 16:9 thumbnail ImageRequest
     val cwImageRequest = remember(artUrl) {
         artUrl?.let { url ->
             ImageRequest.Builder(context)
@@ -854,19 +812,21 @@ fun ContinueWatchingCardTV(
                 .memoryCachePolicy(CachePolicy.ENABLED)
                 .diskCachePolicy(CachePolicy.ENABLED)
                 .size(640, 360)
+                .scale(Scale.FILL)
                 .build()
         }
     }
 
-    // Preload high-res backdrop when focused
-    LaunchedEffect(isFocused, item.backdropPath) {
-        if (isFocused && !item.backdropPath.isNullOrBlank()) {
-            val fullBackdrop = "https://image.tmdb.org/t/p/w1280${item.backdropPath}"
+    // Debounced w780 backdrop preload matching DetailScreen's cache key
+    LaunchedEffect(isFocused, backdropUrl) {
+        if (isFocused && !backdropUrl.isNullOrBlank()) {
+            delay(160L)
             val preloadRequest = ImageRequest.Builder(context)
-                .data(fullBackdrop)
-                .crossfade(true)
+                .data(backdropUrl)
                 .memoryCachePolicy(CachePolicy.ENABLED)
                 .diskCachePolicy(CachePolicy.ENABLED)
+                .size(780, 439)
+                .scale(Scale.FILL)
                 .build()
             context.imageLoader.enqueue(preloadRequest)
         }
@@ -884,8 +844,8 @@ fun ContinueWatchingCardTV(
             shape = cardShape,
             containerColor = CineCard,
             focusedContainerColor = CineCard,
-            borderWidth = borderWidth,
-            borderColor = borderColor,
+            borderWidth = 1.dp,
+            borderColor = CineBorder,
             glowColor = accentColor,
             focusedScale = 1.05f,
             focusedElevation = 20.dp,

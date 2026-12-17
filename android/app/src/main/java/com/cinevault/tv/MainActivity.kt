@@ -5,6 +5,7 @@ import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.graphics.Color as AndroidColor
 import android.os.Bundle
+import android.view.ViewTreeObserver
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.animation.AnimatedContent
@@ -108,9 +109,10 @@ import com.cinevault.tv.ui.theme.CineSurface
 import com.cinevault.tv.ui.theme.CineTextPrimary
 import com.cinevault.tv.ui.theme.CineTextSecondary
 import com.cinevault.tv.ui.theme.CineVaultTVTheme
-import com.cinevault.tv.ui.theme.LayoutModeStore
 import com.cinevault.tv.ui.theme.LocalAppLayoutMode
+import com.cinevault.tv.util.PerfLogger
 import com.cinevault.tv.viewmodel.HomeCategory
+import kotlinx.coroutines.flow.first
 import java.util.concurrent.atomic.AtomicLong
 
 private val detailNavCounter = AtomicLong(0L)
@@ -155,6 +157,21 @@ class MainActivity : ComponentActivity() {
             isAppearanceLightStatusBars = false
             isAppearanceLightNavigationBars = false
         }
+        val decorView = window.decorView
+        val firstFrameListener = object : ViewTreeObserver.OnDrawListener {
+            private var recorded = false
+            override fun onDraw() {
+                if (recorded) return
+                recorded = true
+                PerfLogger.markFirstFrame()
+                decorView.post {
+                    if (decorView.viewTreeObserver.isAlive) {
+                        decorView.viewTreeObserver.removeOnDrawListener(this)
+                    }
+                }
+            }
+        }
+        decorView.viewTreeObserver.addOnDrawListener(firstFrameListener)
         handleWatchIntent(intent)
         setContent {
             CineVaultTVTheme {
@@ -196,8 +213,6 @@ fun CineVaultTVRoot(
     val activeLayoutMode by layoutStore.activeMode.collectAsState()
     val rememberLayoutChoice by layoutStore.rememberChoice.collectAsState()
 
-    val networkConnected by app.networkMonitor.isConnected.collectAsState()
-    val continueWatching by app.libraryStore.continueWatching.collectAsState()
     var activeTab by remember { mutableStateOf(TopTab.HOME) }
     var homeFocusTrigger by remember { mutableIntStateOf(0) }
     var hasHomeRows by remember { mutableStateOf(false) }
@@ -216,12 +231,13 @@ fun CineVaultTVRoot(
         }
     }
 
-    LaunchedEffect(pendingWatchId, continueWatching) {
+    LaunchedEffect(pendingWatchId) {
         val watchId = pendingWatchId ?: return@LaunchedEffect
         if (activeLayoutMode == null) {
             layoutStore.switchActiveMode(AppLayoutMode.TV)
         }
-        val item = continueWatching.firstOrNull { it.id == watchId }
+        app.libraryStore.isHydrated.first { it }
+        val item = app.libraryStore.continueWatching.value.firstOrNull { it.id == watchId }
         onConsumePendingWatch()
         if (item != null) {
             backStack.clear()
@@ -242,10 +258,10 @@ fun CineVaultTVRoot(
         return
     }
 
-    val isTvDevice = remember(context) { LayoutModeStore.isTelevisionDevice(context) }
+    val isTvDevice = layoutStore.recommendedMode == AppLayoutMode.TV
     val showCloseOnDetail = !isTvDevice || chosenMode == AppLayoutMode.MOBILE
     val sharedTrailerPlayerHolder = remember(context.applicationContext) {
-        TrailerPreviewPlayerHolder(context.applicationContext)
+        TrailerPreviewPlayerHolder(context.applicationContext) { app.baseOkHttpClient }
     }
     val activeSharedCardKey = remember { mutableStateOf<String?>(null) }
     val saveableStateHolder = rememberSaveableStateHolder()
@@ -275,6 +291,7 @@ fun CineVaultTVRoot(
     }
 
     fun openDetail(item: MediaItem) {
+        PerfLogger.markSelectTitle(item.id, item.resolvedMediaType.rawValue)
         backStack.add(
             TVRoute.Detail(
                 item = item,
@@ -322,25 +339,7 @@ fun CineVaultTVRoot(
             }
 
         Column(modifier = rootModifier) {
-            if (!networkConnected) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(CineCard)
-                        .border(1.dp, Color(0xFFFF9800).copy(alpha = 0.4f))
-                        .padding(horizontal = if (chosenMode == AppLayoutMode.MOBILE) 16.dp else 24.dp, vertical = 8.dp)
-                ) {
-                    Icon(Icons.Default.WifiOff, contentDescription = null, tint = Color(0xFFFF9800), modifier = Modifier.size(16.dp))
-                    Text(
-                        text = "Offline Mode · Showing cached & Media3 downloaded content",
-                        color = CineTextPrimary,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
-            }
+            OfflineStatusBanner(isMobile = chosenMode == AppLayoutMode.MOBILE)
 
             @Composable
             fun RouteContent(route: TVRoute, isRouteActive: Boolean) {
@@ -673,6 +672,30 @@ fun CineVaultTVRoot(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun OfflineStatusBanner(isMobile: Boolean) {
+    val networkConnected by CineVaultApplication.instance.networkMonitor.isConnected.collectAsState()
+    if (!networkConnected) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(CineCard)
+                .border(1.dp, Color(0xFFFF9800).copy(alpha = 0.4f))
+                .padding(horizontal = if (isMobile) 16.dp else 24.dp, vertical = 8.dp)
+        ) {
+            Icon(Icons.Default.WifiOff, contentDescription = null, tint = Color(0xFFFF9800), modifier = Modifier.size(16.dp))
+            Text(
+                text = "Offline Mode · Showing cached & Media3 downloaded content",
+                color = CineTextPrimary,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold
+            )
         }
     }
 }

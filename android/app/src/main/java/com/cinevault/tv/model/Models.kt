@@ -1,7 +1,6 @@
 package com.cinevault.tv.model
 
 import androidx.compose.runtime.Immutable
-import androidx.compose.runtime.Stable
 import androidx.compose.ui.graphics.Color
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerialName
@@ -91,8 +90,14 @@ data class MediaItem(
     val posterURL: String?
         get() = resolvedPosterPath?.takeIf { it.isNotBlank() }?.let { "https://image.tmdb.org/t/p/w500$it" }
 
+    val cardPosterURL: String?
+        get() = resolvedPosterPath?.takeIf { it.isNotBlank() }?.let { "https://image.tmdb.org/t/p/w342$it" }
+
     val backdropURL: String?
         get() = backdropPath?.takeIf { it.isNotBlank() }?.let { "https://image.tmdb.org/t/p/w1280$it" }
+
+    val cardBackdropURL: String?
+        get() = backdropPath?.takeIf { it.isNotBlank() }?.let { "https://image.tmdb.org/t/p/w780$it" }
 
     val resolvedMediaType: MediaType
         get() = when {
@@ -158,6 +163,9 @@ data class MovieDetail(
     val backdropURL: String?
         get() = backdropPath?.takeIf { it.isNotBlank() }?.let { "https://image.tmdb.org/t/p/w1280$it" }
 
+    val cardBackdropURL: String?
+        get() = backdropPath?.takeIf { it.isNotBlank() }?.let { "https://image.tmdb.org/t/p/w780$it" }
+
     val logoURL: String?
         get() = logoPath?.takeIf { it.isNotBlank() }?.let { "https://image.tmdb.org/t/p/w500$it" }
 
@@ -207,6 +215,9 @@ data class ShowDetail(
 
     val backdropURL: String?
         get() = backdropPath?.takeIf { it.isNotBlank() }?.let { "https://image.tmdb.org/t/p/w1280$it" }
+
+    val cardBackdropURL: String?
+        get() = backdropPath?.takeIf { it.isNotBlank() }?.let { "https://image.tmdb.org/t/p/w780$it" }
 
     val logoURL: String?
         get() = logoPath?.takeIf { it.isNotBlank() }?.let { "https://image.tmdb.org/t/p/w500$it" }
@@ -320,7 +331,7 @@ data class WatchTarget(
 
 // MARK: - Continue Watching & Offline Downloads
 
-@Stable
+@Immutable
 @Serializable
 data class PlaybackProgressItem(
     val tmdbId: Int,
@@ -335,9 +346,9 @@ data class PlaybackProgressItem(
     val episodeTitle: String? = null,
     val streamURLString: String,
     val streamTitle: String,
-    var positionSeconds: Double,
-    var durationSeconds: Double,
-    var updatedAtMillis: Long = System.currentTimeMillis()
+    val positionSeconds: Double,
+    val durationSeconds: Double,
+    val updatedAtMillis: Long = System.currentTimeMillis()
 ) {
     val id: String
         get() = "$mediaType:$tmdbId"
@@ -348,8 +359,14 @@ data class PlaybackProgressItem(
     val posterURL: String?
         get() = posterPath?.takeIf { it.isNotBlank() }?.let { "https://image.tmdb.org/t/p/w500$it" }
 
+    val cardPosterURL: String?
+        get() = posterPath?.takeIf { it.isNotBlank() }?.let { "https://image.tmdb.org/t/p/w342$it" }
+
     val backdropURL: String?
         get() = backdropPath?.takeIf { it.isNotBlank() }?.let { "https://image.tmdb.org/t/p/w1280$it" }
+
+    val cardBackdropURL: String?
+        get() = backdropPath?.takeIf { it.isNotBlank() }?.let { "https://image.tmdb.org/t/p/w780$it" }
 
     val resolvedMediaType: MediaType
         get() = if (mediaType == "tv") MediaType.TV else MediaType.MOVIE
@@ -397,7 +414,7 @@ enum class OfflineDownloadState {
     FAILED
 }
 
-@Stable
+@Immutable
 @Serializable
 data class OfflineDownloadItem(
     val id: String,
@@ -407,14 +424,17 @@ data class OfflineDownloadItem(
     val subtitle: String? = null,
     val posterPath: String? = null,
     val sourceURLString: String,
-    var localUriString: String? = null,
-    var progress: Double = 0.0,
-    var state: OfflineDownloadState = OfflineDownloadState.DOWNLOADING,
-    var errorMessage: String? = null,
-    var downloadedAtMillis: Long = System.currentTimeMillis()
+    val localUriString: String? = null,
+    val progress: Double = 0.0,
+    val state: OfflineDownloadState = OfflineDownloadState.DOWNLOADING,
+    val errorMessage: String? = null,
+    val downloadedAtMillis: Long = System.currentTimeMillis()
 ) {
     val posterURL: String?
         get() = posterPath?.takeIf { it.isNotBlank() }?.let { "https://image.tmdb.org/t/p/w500$it" }
+
+    val cardPosterURL: String?
+        get() = posterPath?.takeIf { it.isNotBlank() }?.let { "https://image.tmdb.org/t/p/w342$it" }
 }
 
 // MARK: - Stremio Addon & Stream Models
@@ -465,13 +485,13 @@ data class StremioManifest(
     val catalogs: List<StremioCatalogDecl>? = null
 )
 
-@Stable
+@Immutable
 @Serializable
 data class InstalledAddon(
     val installKey: String,
     val manifestUrl: String,
     val baseUrl: String,
-    var enabled: Boolean = true,
+    val enabled: Boolean = true,
     val installedAtMillis: Long = System.currentTimeMillis(),
     val manifest: StremioManifest
 ) {
@@ -521,7 +541,7 @@ data class StreamItem(
 
 // MARK: - Library & Saved Items
 
-@Stable
+@Immutable
 @Serializable
 data class LibraryEntry(
     val mediaId: Int,
@@ -530,13 +550,13 @@ data class LibraryEntry(
     val posterPath: String? = null,
     val voteAverage: Double? = null,
     val year: String,
-    var isWatchlist: Boolean = false,
-    var isFavorite: Boolean = false,
-    var isWatched: Boolean = false,
-    var personalRating: Int? = null,
-    var note: String = "",
+    val isWatchlist: Boolean = false,
+    val isFavorite: Boolean = false,
+    val isWatched: Boolean = false,
+    val personalRating: Int? = null,
+    val note: String = "",
     val savedAtMillis: Long = System.currentTimeMillis(),
-    var updatedAtMillis: Long = System.currentTimeMillis()
+    val updatedAtMillis: Long = System.currentTimeMillis()
 ) {
     val id: String get() = "$mediaType:$mediaId"
 

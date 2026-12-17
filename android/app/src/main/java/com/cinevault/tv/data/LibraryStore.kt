@@ -9,12 +9,17 @@ import com.cinevault.tv.model.PlaybackProgressItem
 import com.cinevault.tv.model.RecentHistoryItem
 import com.cinevault.tv.model.StremioManifest
 import com.cinevault.tv.model.WatchTarget
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.net.URI
+import java.util.concurrent.Executors
 
 enum class LibraryTabKind(val label: String) {
     WATCHLIST("Watchlist"),
@@ -32,13 +37,35 @@ enum class LibrarySortMode(val label: String) {
 
 class LibraryStore(
     context: Context,
-    private val watchNextManager: WatchNextManager? = null
+    private val watchNextManagerProvider: () -> WatchNextManager? = { null }
 ) {
-    private val prefs = context.getSharedPreferences("cinevault_library", Context.MODE_PRIVATE)
-    private val json = Json {
-        ignoreUnknownKeys = true
-        encodeDefaults = true
+    private val appContext = context.applicationContext
+    private val prefs by lazy { appContext.getSharedPreferences("cinevault_library", Context.MODE_PRIVATE) }
+    private val watchNextManager: WatchNextManager?
+        get() = watchNextManagerProvider()
+    private val json by lazy {
+        Json {
+            ignoreUnknownKeys = true
+            encodeDefaults = true
+        }
     }
+
+    // Single-threaded background executor preserves strict write ordering without blocking the main thread.
+    private val ioScope by lazy {
+        CoroutineScope(
+            SupervisorJob() + Executors.newSingleThreadExecutor { runnable ->
+                Thread(runnable, "CineVault-LibraryIO").apply { isDaemon = true }
+            }.asCoroutineDispatcher()
+        )
+    }
+
+    private val stateLock = Any()
+    private var entriesDirty = false
+    private var recentDirty = false
+    private var continueDirty = false
+    private var searchesDirty = false
+    private var addonsDirty = false
+    private var dismissedDirty = false
 
     private val entriesKey = "cinevault.tv.library.entries.v1"
     private val recentKey = "cinevault.tv.library.recent.v1"
@@ -47,23 +74,46 @@ class LibraryStore(
     private val addonsKey = "cinevault.tv.addons.v1"
     private val dismissedKey = "cinevault.tv.dismissed.v1"
 
-    private val _entries = MutableStateFlow<Map<String, LibraryEntry>>(loadEntries())
+    private val _entries = MutableStateFlow<Map<String, LibraryEntry>>(emptyMap())
     val entries: StateFlow<Map<String, LibraryEntry>> = _entries.asStateFlow()
 
-    private val _recentHistory = MutableStateFlow<List<RecentHistoryItem>>(loadRecent())
+    private val _recentHistory = MutableStateFlow<List<RecentHistoryItem>>(emptyList())
     val recentHistory: StateFlow<List<RecentHistoryItem>> = _recentHistory.asStateFlow()
 
-    private val _continueWatching = MutableStateFlow<List<PlaybackProgressItem>>(loadContinueWatching())
+    private val _continueWatching = MutableStateFlow<List<PlaybackProgressItem>>(emptyList())
     val continueWatching: StateFlow<List<PlaybackProgressItem>> = _continueWatching.asStateFlow()
 
-    private val _recentSearches = MutableStateFlow<List<String>>(loadSearches())
+    private val _recentSearches = MutableStateFlow<List<String>>(emptyList())
     val recentSearches: StateFlow<List<String>> = _recentSearches.asStateFlow()
 
-    private val _addons = MutableStateFlow<List<InstalledAddon>>(loadAddons())
+    private val _addons = MutableStateFlow<List<InstalledAddon>>(emptyList())
     val addons: StateFlow<List<InstalledAddon>> = _addons.asStateFlow()
 
-    private val _dismissedIds = MutableStateFlow<Set<String>>(loadDismissed())
+    private val _dismissedIds = MutableStateFlow<Set<String>>(emptySet())
     val dismissedIds: StateFlow<Set<String>> = _dismissedIds.asStateFlow()
+
+    private val _isHydrated = MutableStateFlow(false)
+    val isHydrated: StateFlow<Boolean> = _isHydrated.asStateFlow()
+
+    init {
+        ioScope.launch {
+            val loadedEntries = loadEntries()
+            val loadedRecent = loadRecent()
+            val loadedContinue = loadContinueWatching()
+            val loadedSearches = loadSearches()
+            val loadedAddons = loadAddons()
+            val loadedDismissed = loadDismissed()
+            synchronized(stateLock) {
+                if (!entriesDirty) _entries.value = loadedEntries
+                if (!recentDirty) _recentHistory.value = loadedRecent
+                if (!continueDirty) _continueWatching.value = loadedContinue
+                if (!searchesDirty) _recentSearches.value = loadedSearches
+                if (!addonsDirty) _addons.value = loadedAddons
+                if (!dismissedDirty) _dismissedIds.value = loadedDismissed
+                _isHydrated.value = true
+            }
+        }
+    }
 
     private fun loadEntries(): Map<String, LibraryEntry> = runCatching {
         prefs.getString(entriesKey, null)?.let { json.decodeFromString<Map<String, LibraryEntry>>(it) }
@@ -90,27 +140,39 @@ class LibraryStore(
     }.getOrNull() ?: emptySet()
 
     private fun persistEntries(map: Map<String, LibraryEntry>) {
-        prefs.edit().putString(entriesKey, json.encodeToString(map)).apply()
+        synchronized(stateLock) { entriesDirty = true }
+        val snapshot = map.toMap()
+        ioScope.launch { prefs.edit().putString(entriesKey, json.encodeToString(snapshot)).apply() }
     }
 
     private fun persistRecent(list: List<RecentHistoryItem>) {
-        prefs.edit().putString(recentKey, json.encodeToString(list)).apply()
+        synchronized(stateLock) { recentDirty = true }
+        val snapshot = list.toList()
+        ioScope.launch { prefs.edit().putString(recentKey, json.encodeToString(snapshot)).apply() }
     }
 
     private fun persistContinueWatching(list: List<PlaybackProgressItem>) {
-        prefs.edit().putString(continueWatchingKey, json.encodeToString(list)).apply()
+        synchronized(stateLock) { continueDirty = true }
+        val snapshot = list.toList()
+        ioScope.launch { prefs.edit().putString(continueWatchingKey, json.encodeToString(snapshot)).apply() }
     }
 
     private fun persistSearches(list: List<String>) {
-        prefs.edit().putString(searchesKey, json.encodeToString(list)).apply()
+        synchronized(stateLock) { searchesDirty = true }
+        val snapshot = list.toList()
+        ioScope.launch { prefs.edit().putString(searchesKey, json.encodeToString(snapshot)).apply() }
     }
 
     private fun persistAddons(list: List<InstalledAddon>) {
-        prefs.edit().putString(addonsKey, json.encodeToString(list)).apply()
+        synchronized(stateLock) { addonsDirty = true }
+        val snapshot = list.toList()
+        ioScope.launch { prefs.edit().putString(addonsKey, json.encodeToString(snapshot)).apply() }
     }
 
     private fun persistDismissed(ids: Set<String>) {
-        prefs.edit().putString(dismissedKey, json.encodeToString(ids)).apply()
+        synchronized(stateLock) { dismissedDirty = true }
+        val snapshot = ids.toSet()
+        ioScope.launch { prefs.edit().putString(dismissedKey, json.encodeToString(snapshot)).apply() }
     }
 
     fun dismissItem(item: MediaItem) {
@@ -281,16 +343,29 @@ class LibraryStore(
             }
             LibraryTabKind.DOWNLOADS -> Unit
             LibraryTabKind.WATCHLIST, LibraryTabKind.FAVORITES, LibraryTabKind.WATCHED -> {
-                val keys = _entries.value.keys.toList()
-                for (k in keys) {
-                    val entry = _entries.value[k] ?: continue
+                val next = _entries.value.toMutableMap()
+                var changed = false
+                for (k in next.keys.toList()) {
+                    val entry = next[k] ?: continue
                     val updated = when (tab) {
-                        LibraryTabKind.WATCHLIST -> entry.copy(isWatchlist = false)
-                        LibraryTabKind.FAVORITES -> entry.copy(isFavorite = false)
-                        LibraryTabKind.WATCHED -> entry.copy(isWatched = false)
+                        LibraryTabKind.WATCHLIST -> if (entry.isWatchlist) entry.copy(isWatchlist = false) else entry
+                        LibraryTabKind.FAVORITES -> if (entry.isFavorite) entry.copy(isFavorite = false) else entry
+                        LibraryTabKind.WATCHED -> if (entry.isWatched) entry.copy(isWatched = false) else entry
                         else -> entry
                     }
-                    commitOrPrune(updated)
+                    if (updated === entry) continue
+                    changed = true
+                    if (!updated.isWatchlist && !updated.isFavorite && !updated.isWatched &&
+                        updated.personalRating == null && updated.note.trim().isEmpty()
+                    ) {
+                        next.remove(k)
+                    } else {
+                        next[k] = updated
+                    }
+                }
+                if (changed) {
+                    _entries.value = next
+                    persistEntries(next)
                 }
             }
         }
