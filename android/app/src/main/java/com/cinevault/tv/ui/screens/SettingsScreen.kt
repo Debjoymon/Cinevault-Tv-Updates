@@ -122,7 +122,7 @@ fun SettingsScreen() {
     val clipboard = LocalClipboardManager.current
 
     val isMobile = LocalAppLayoutMode.current == AppLayoutMode.MOBILE
-    val hPad = if (isMobile) 16.dp else 42.dp
+    val hPad = if (isMobile) 16.dp else 48.dp
     val cardPad = if (isMobile) 16.dp else 22.dp
 
     val activeLayoutMode by layoutStore.activeMode.collectAsState()
@@ -208,7 +208,12 @@ fun SettingsScreen() {
 
     Box(modifier = Modifier.fillMaxSize()) {
         LazyColumn(
-            contentPadding = PaddingValues(horizontal = hPad, vertical = if (isMobile) 18.dp else 28.dp),
+            contentPadding = PaddingValues(
+                start = hPad,
+                end = hPad,
+                top = if (isMobile) 18.dp else 12.dp,
+                bottom = if (isMobile) 18.dp else 27.dp
+            ),
             verticalArrangement = Arrangement.spacedBy(if (isMobile) 16.dp else 22.dp),
             modifier = Modifier
                 .fillMaxSize()

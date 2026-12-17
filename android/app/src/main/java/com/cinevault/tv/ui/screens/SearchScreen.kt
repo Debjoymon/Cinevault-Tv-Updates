@@ -135,14 +135,19 @@ fun SearchScreen(
     }
 
     val isMobile = LocalAppLayoutMode.current == AppLayoutMode.MOBILE
-    val hPad = if (isMobile) 16.dp else 42.dp
+    val hPad = if (isMobile) 16.dp else 48.dp
 
     Column(
         verticalArrangement = Arrangement.spacedBy(if (isMobile) 12.dp else 16.dp),
         modifier = Modifier
             .fillMaxSize()
             .background(CineObsidian)
-            .padding(horizontal = hPad, vertical = if (isMobile) 18.dp else 28.dp)
+            .padding(
+                start = hPad,
+                end = hPad,
+                top = if (isMobile) 18.dp else 12.dp,
+                bottom = if (isMobile) 18.dp else 27.dp
+            )
     ) {
         Text(
             text = "Search",

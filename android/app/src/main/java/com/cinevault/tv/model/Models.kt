@@ -377,6 +377,17 @@ data class PlaybackProgressItem(
         initialStreamTitle = streamTitle,
         resumeTimeSeconds = positionSeconds
     )
+
+    fun toMediaItem(): MediaItem = MediaItem(
+        id = tmdbId,
+        title = if (resolvedMediaType == MediaType.MOVIE) title else null,
+        name = if (resolvedMediaType == MediaType.TV) title else null,
+        posterPath = posterPath,
+        backdropPath = backdropPath,
+        releaseDate = if (resolvedMediaType == MediaType.MOVIE && year.isNotEmpty()) "$year-01-01" else null,
+        firstAirDate = if (resolvedMediaType == MediaType.TV && year.isNotEmpty()) "$year-01-01" else null,
+        mediaType = resolvedMediaType.rawValue
+    )
 }
 
 @Serializable

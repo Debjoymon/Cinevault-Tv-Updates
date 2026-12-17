@@ -28,7 +28,8 @@ data class TrailerMetadata(
     val certification: String?,
     val runtimeOrSeasons: String?,
     val genres: List<String>,
-    val qualityBadge: String = "HD"
+    val qualityBadge: String = "HD",
+    val overview: String? = null
 )
 
 class TrailerRepository(
@@ -38,20 +39,25 @@ class TrailerRepository(
     private var cachedApiKey: String = tmdbService.effectiveKey
 
     fun quickFallbackMetadata(item: MediaItem): TrailerMetadata {
-        val typeKey = if (item.resolvedMediaType == MediaType.TV) "tv" else "movie"
+        val mediaType = item.resolvedMediaType
+        val typeKey = if (mediaType == MediaType.TV) "tv" else "movie"
         val key = "$typeKey:${item.id}"
         if (cachedApiKey == tmdbService.effectiveKey) {
             cache.get(key)?.let { return it }
         }
+        val heroDetail = if (mediaType == MediaType.MOVIE) tmdbService.cachedHeroDetail(item.id) else null
         return TrailerMetadata(
             cacheKey = key,
             source = null,
-            logoUrl = null,
-            backdropUrl = item.backdropURL ?: item.posterURL,
-            certification = null,
-            runtimeOrSeasons = null,
-            genres = genreNamesFor(item.genreIds).take(3),
-            qualityBadge = "HD"
+            logoUrl = heroDetail?.logoURL,
+            backdropUrl = heroDetail?.backdropURL ?: item.backdropURL ?: item.posterURL,
+            certification = heroDetail?.certification,
+            runtimeOrSeasons = heroDetail?.formattedRuntime?.takeIf { it.isNotBlank() }
+                ?: tmdbService.cachedRuntimeOrSeasons(item.id, mediaType),
+            genres = heroDetail?.genres.orEmpty().map { it.name }.filter { it.isNotBlank() }
+                .ifEmpty { genreNamesFor(item.genreIds) }.take(3),
+            qualityBadge = "HD",
+            overview = item.overview?.takeIf { it.isNotBlank() } ?: heroDetail?.overview?.takeIf { it.isNotBlank() }
         )
     }
 
@@ -84,7 +90,8 @@ class TrailerRepository(
                     runtimeOrSeasons = detail.formattedRuntime.takeIf { it.isNotBlank() },
                     genres = detail.genres.orEmpty().map { it.name }.filter { it.isNotBlank() }.take(3)
                         .ifEmpty { genreNamesFor(item.genreIds).take(3) },
-                    qualityBadge = "HD"
+                    qualityBadge = "HD",
+                    overview = detail.overview?.takeIf { it.isNotBlank() } ?: item.overview?.takeIf { it.isNotBlank() }
                 )
                 cache.put(cacheKey, meta)
                 return meta
@@ -92,8 +99,13 @@ class TrailerRepository(
         } else if (mediaType == MediaType.TV) {
             tmdbService.cachedTVDetail(item.id)?.let { bundle ->
                 val detail = bundle.detail
-                val seasonsText = detail.numberOfSeasons?.takeIf { it > 0 }?.let { count ->
-                    if (count == 1) "1 Season" else "$count Seasons"
+                val seasons = detail.numberOfSeasons ?: 0
+                val episodes = detail.numberOfEpisodes ?: 0
+                val seasonsText = when {
+                    seasons == 1 && episodes > 0 -> if (episodes == 1) "1 Episode" else "$episodes Episodes"
+                    seasons > 1 -> "$seasons Seasons"
+                    seasons == 1 -> "1 Season"
+                    else -> null
                 }
                 val meta = TrailerMetadata(
                     cacheKey = cacheKey,
@@ -104,7 +116,8 @@ class TrailerRepository(
                     runtimeOrSeasons = seasonsText,
                     genres = detail.genres.orEmpty().map { it.name }.filter { it.isNotBlank() }.take(3)
                         .ifEmpty { genreNamesFor(item.genreIds).take(3) },
-                    qualityBadge = "HD"
+                    qualityBadge = "HD",
+                    overview = detail.overview?.takeIf { it.isNotBlank() } ?: item.overview?.takeIf { it.isNotBlank() }
                 )
                 cache.put(cacheKey, meta)
                 return meta
@@ -123,7 +136,8 @@ class TrailerRepository(
                 runtimeOrSeasons = heroDetail?.formattedRuntime?.takeIf { it.isNotBlank() },
                 genres = heroDetail?.genres.orEmpty().map { it.name }.filter { it.isNotBlank() }.take(3)
                     .ifEmpty { genreNamesFor(item.genreIds).take(3) },
-                qualityBadge = "HD"
+                qualityBadge = "HD",
+                overview = heroDetail?.overview?.takeIf { it.isNotBlank() } ?: item.overview?.takeIf { it.isNotBlank() }
             )
         }
 
@@ -156,7 +170,10 @@ class TrailerRepository(
                 genres = (enrichment?.genres?.takeIf { it.isNotEmpty() }
                     ?: heroDetail?.genres.orEmpty().map { it.name }.filter { it.isNotBlank() }
                     ).ifEmpty { genreNamesFor(item.genreIds) }.take(3),
-                qualityBadge = "HD"
+                qualityBadge = "HD",
+                overview = enrichment?.overview
+                    ?: heroDetail?.overview?.takeIf { it.isNotBlank() }
+                    ?: item.overview?.takeIf { it.isNotBlank() }
             )
             cache.put(cacheKey, meta)
             meta

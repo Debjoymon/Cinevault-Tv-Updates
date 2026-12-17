@@ -47,7 +47,12 @@ data class HomeFeed(
     val animationMovies: List<MediaItem>,
     val thrillerMovies: List<MediaItem>,
     val comedyMovies: List<MediaItem>,
-    val horrorMovies: List<MediaItem>
+    val horrorMovies: List<MediaItem>,
+    val trendingTV: List<MediaItem> = emptyList(),
+    val dramaTV: List<MediaItem> = emptyList(),
+    val comedyTV: List<MediaItem> = emptyList(),
+    val sciFiTV: List<MediaItem> = emptyList(),
+    val crimeTV: List<MediaItem> = emptyList()
 )
 
 @Immutable
@@ -373,6 +378,29 @@ class TMDBService(context: Context) {
         val horrorDef = async {
             tmdbGet<PagedMedia>("/discover/movie", mapOf("with_genres" to "27", "sort_by" to "popularity.desc"))
         }
+        val trendingTVDef = async {
+            runCatching { tmdbGet<PagedMedia>("/trending/tv/week") }.getOrDefault(PagedMedia())
+        }
+        val dramaTVDef = async {
+            runCatching {
+                tmdbGet<PagedMedia>("/discover/tv", mapOf("with_genres" to "18", "sort_by" to "popularity.desc"))
+            }.getOrDefault(PagedMedia())
+        }
+        val comedyTVDef = async {
+            runCatching {
+                tmdbGet<PagedMedia>("/discover/tv", mapOf("with_genres" to "35", "sort_by" to "popularity.desc"))
+            }.getOrDefault(PagedMedia())
+        }
+        val sciFiTVDef = async {
+            runCatching {
+                tmdbGet<PagedMedia>("/discover/tv", mapOf("with_genres" to "10765", "sort_by" to "popularity.desc"))
+            }.getOrDefault(PagedMedia())
+        }
+        val crimeTVDef = async {
+            runCatching {
+                tmdbGet<PagedMedia>("/discover/tv", mapOf("with_genres" to "80", "sort_by" to "popularity.desc"))
+            }.getOrDefault(PagedMedia())
+        }
 
         val trending = trendingDef.await()
         val popularMovies = popularMoviesDef.await()
@@ -386,6 +414,11 @@ class TMDBService(context: Context) {
         val thriller = thrillerDef.await()
         val comedy = comedyDef.await()
         val horror = horrorDef.await()
+        val trendingTV = trendingTVDef.await()
+        val dramaTV = dramaTVDef.await()
+        val comedyTV = comedyTVDef.await()
+        val sciFiTV = sciFiTVDef.await()
+        val crimeTV = crimeTVDef.await()
 
         val candidateIds = mutableListOf<Int>()
         for (item in (trending.results + popularMovies.results)) {
@@ -444,7 +477,12 @@ class TMDBService(context: Context) {
             animationMovies = tagMediaType(animation.results, "movie"),
             thrillerMovies = tagMediaType(thriller.results, "movie"),
             comedyMovies = tagMediaType(comedy.results, "movie"),
-            horrorMovies = tagMediaType(horror.results, "movie")
+            horrorMovies = tagMediaType(horror.results, "movie"),
+            trendingTV = tagMediaType(trendingTV.results, "tv"),
+            dramaTV = tagMediaType(dramaTV.results, "tv"),
+            comedyTV = tagMediaType(comedyTV.results, "tv"),
+            sciFiTV = tagMediaType(sciFiTV.results, "tv"),
+            crimeTV = tagMediaType(crimeTV.results, "tv")
         )
         }
         cachedHomeFeedKey = keySnapshot
@@ -625,7 +663,8 @@ class TMDBService(context: Context) {
         val backdropUrl: String?,
         val certification: String?,
         val runtimeOrSeasons: String?,
-        val genres: List<String>
+        val genres: List<String>,
+        val overview: String? = null
     )
 
     suspend fun fetchQuickCardEnrichment(tmdbId: Int, mediaType: MediaType): QuickCardEnrichment? {
@@ -638,15 +677,22 @@ class TMDBService(context: Context) {
                     "include_image_language" to "en,null"
                 )
             )
-            val seasonText = payload.numberOfSeasons?.takeIf { it > 0 }?.let { count ->
-                if (count == 1) "1 Season" else "$count Seasons"
+            val seasons = payload.numberOfSeasons ?: 0
+            val episodes = payload.numberOfEpisodes ?: 0
+            val seasonText = when {
+                seasons == 1 && episodes > 0 -> if (episodes == 1) "1 Episode" else "$episodes Episodes"
+                seasons > 1 -> "$seasons Seasons"
+                seasons == 1 -> "1 Season"
+                episodes > 0 -> if (episodes == 1) "1 Episode" else "$episodes Episodes"
+                else -> null
             }
             QuickCardEnrichment(
                 logoUrl = selectBestLogoPath(payload.images?.logos)?.let { "https://image.tmdb.org/t/p/w500$it" },
-                backdropUrl = payload.backdropPath?.takeIf { it.isNotBlank() }?.let { "https://image.tmdb.org/t/p/w780$it" },
+                backdropUrl = payload.backdropPath?.takeIf { it.isNotBlank() }?.let { "https://image.tmdb.org/t/p/w1280$it" },
                 certification = selectTVCertification(payload.contentRatings?.results),
                 runtimeOrSeasons = seasonText,
-                genres = payload.genres.orEmpty().map { it.name }.filter { it.isNotBlank() }.take(3)
+                genres = payload.genres.orEmpty().map { it.name }.filter { it.isNotBlank() }.take(3),
+                overview = payload.overview?.takeIf { it.isNotBlank() }
             )
         } else {
             val payload = tmdbGet<MovieAppendPayload>(
@@ -663,10 +709,11 @@ class TMDBService(context: Context) {
             }
             QuickCardEnrichment(
                 logoUrl = selectBestLogoPath(payload.images?.logos)?.let { "https://image.tmdb.org/t/p/w500$it" },
-                backdropUrl = payload.backdropPath?.takeIf { it.isNotBlank() }?.let { "https://image.tmdb.org/t/p/w780$it" },
+                backdropUrl = payload.backdropPath?.takeIf { it.isNotBlank() }?.let { "https://image.tmdb.org/t/p/w1280$it" },
                 certification = selectMovieCertification(payload.releaseDates?.results),
                 runtimeOrSeasons = runtimeText,
-                genres = payload.genres.orEmpty().map { it.name }.filter { it.isNotBlank() }.take(3)
+                genres = payload.genres.orEmpty().map { it.name }.filter { it.isNotBlank() }.take(3),
+                overview = payload.overview?.takeIf { it.isNotBlank() }
             )
         }
     }
