@@ -322,7 +322,7 @@ private fun TVShowcaseHomeContent(
     val isCardComposed = remember {
         { key: String -> composedCardKeys.contains(key) }
     }
-    val onCardComposed = remember {
+    val onCardComposed: (String, Boolean) -> Unit = remember {
         { key: String, attached: Boolean ->
             if (attached) composedCardKeys.add(key) else composedCardKeys.remove(key)
         }
