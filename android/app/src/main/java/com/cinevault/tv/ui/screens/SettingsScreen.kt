@@ -5,18 +5,22 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -27,6 +31,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.QrCode2
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Smartphone
 import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material.icons.filled.Visibility
@@ -65,9 +70,13 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.cinevault.tv.CineVaultApplication
 import com.cinevault.tv.network.AddonService
 import com.cinevault.tv.network.CompanionSetupServer
+import com.cinevault.tv.network.SetupAddonInfo
 import com.cinevault.tv.ui.components.CineChip
 import com.cinevault.tv.ui.components.CineTVButton
 import com.cinevault.tv.ui.components.CineTVIconButton
@@ -83,7 +92,9 @@ import com.cinevault.tv.ui.theme.CineTextSecondary
 import com.cinevault.tv.ui.theme.LocalAppLayoutMode
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.qrcode.QRCodeWriter
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -119,18 +130,54 @@ fun SettingsScreen() {
 
     val companionServer = remember {
         CompanionSetupServer(
-            onSetTmdbKey = { key -> tmdb.setApiKey(key) },
+            context = app,
+            onSetTmdbKey = { key ->
+                withContext(Dispatchers.Main.immediate) {
+                    tmdb.setApiKey(key)
+                }
+            },
+            onHasTmdbKey = { tmdb.userApiKey.value.isNotBlank() },
+            onGetAddons = {
+                store.addons.value.map {
+                    SetupAddonInfo(
+                        installKey = it.installKey,
+                        name = it.manifest.name,
+                        version = it.manifest.version
+                    )
+                }
+            },
+            onValidateAddon = { url ->
+                val fetched = AddonService.fetchManifest(url)
+                "Valid: ${fetched.manifest.name} (v${fetched.manifest.version})"
+            },
             onInstallAddon = { url ->
                 val fetched = AddonService.fetchManifest(url)
-                store.installAddon(fetched.manifestUrl, fetched.baseUrl, fetched.manifest)
+                withContext(Dispatchers.Main.immediate) {
+                    store.installAddon(fetched.manifestUrl, fetched.baseUrl, fetched.manifest)
+                }
                 "Installed ${fetched.manifest.name} (v${fetched.manifest.version})"
+            },
+            onRemoveAddon = { installKey ->
+                withContext(Dispatchers.Main.immediate) {
+                    val exists = store.addons.value.any { it.installKey == installKey }
+                    if (exists) store.removeAddon(installKey)
+                    exists
+                }
             }
         )
     }
     val companionState by companionServer.state.collectAsState()
+    val lifecycleOwner = LocalLifecycleOwner.current
 
-    DisposableEffect(Unit) {
+    DisposableEffect(lifecycleOwner, companionServer) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                companionServer.refreshIfActive()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
             companionServer.release()
         }
     }
@@ -705,88 +752,118 @@ fun SettingsScreen() {
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     CineTVButton(
-                        text = if (companionState.isRunning) "Stop Setup Link" else "Start Setup Link",
+                        text = if (companionState.isRunning || companionState.isStarting) "Stop Setup Link" else "Start Setup Link",
                         icon = Icons.Default.QrCode2,
-                        isPrimary = !companionState.isRunning,
+                        isPrimary = !companionState.isRunning && !companionState.isStarting,
                         onClick = {
-                            if (companionState.isRunning) companionServer.stop() else companionServer.start()
+                            if (companionState.isRunning || companionState.isStarting) {
+                                companionServer.stop()
+                            } else {
+                                companionServer.start()
+                            }
                         }
+                    )
+                    if (companionState.isRunning || companionState.errorMessage != null) {
+                        CineTVButton(
+                            text = "Restart Server",
+                            icon = Icons.Default.Refresh,
+                            enabled = !companionState.isStarting,
+                            onClick = { companionServer.restart() }
+                        )
+                    }
+                }
+
+                // Status & Connection Hint Banner
+                val statusDotColor = when {
+                    companionState.isRunning -> Color(0xFF4CAF50)
+                    companionState.isStarting -> CineGold
+                    companionState.errorMessage != null -> Color(0xFFCF6679)
+                    else -> Color(0xFF757575)
+                }
+                val statusBgColor = when {
+                    companionState.isRunning -> Color(0xFF1B3822)
+                    companionState.errorMessage != null -> Color(0xFF33181E)
+                    else -> CineSurface
+                }
+                val statusText = when {
+                    companionState.isStarting -> "Starting server..."
+                    companionState.isRunning -> "Server running"
+                    companionState.errorMessage != null -> companionState.errorMessage!!
+                    else -> "Server stopped"
+                }
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(statusBgColor)
+                        .padding(12.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(10.dp)
+                                .clip(CircleShape)
+                                .background(statusDotColor)
+                        )
+                        Text(
+                            text = statusText,
+                            color = if (companionState.errorMessage != null) Color(0xFFF28B9C) else if (companionState.isRunning) Color(0xFF81C784) else CineTextSecondary,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    Text(
+                        text = "Test connection: Phone and TV must be on the same Wi-Fi. You can also enter keys and addon URLs directly above with your remote or clipboard paste.",
+                        color = CineTextSecondary,
+                        fontSize = 12.sp
                     )
                 }
 
                 companionState.url?.let { setupUrl ->
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(12.dp))
                             .background(CineSurface)
-                            .defaultMinSize(minHeight = if (isMobile) 56.dp else 64.dp)
-                            .padding(horizontal = 16.dp, vertical = 12.dp)
+                            .padding(16.dp)
                     ) {
-                        Column(
-                            modifier = Modifier
-                                .weight(1f)
-                                .wrapContentHeight()
-                        ) {
-                            Text(
-                                text = "Open on another device (same Wi-Fi):",
-                                color = CineTextSecondary,
-                                fontSize = 13.sp
-                            )
-                            Text(
-                                text = setupUrl,
-                                color = CineGold,
-                                fontSize = if (isMobile) 14.sp else 16.sp,
-                                fontWeight = FontWeight.Bold,
-                                fontFamily = FontFamily.Monospace,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                }
-
-                companionState.url?.let { setupUrl ->
-                    if (isMobile) {
-                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            QrCodeView(content = setupUrl, modifier = Modifier.size(140.dp))
-                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Text("Scan with another device camera", color = CineTextPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                                Text(
-                                    text = "The link stays strictly on your local network and closes automatically when you leave Settings.",
-                                    color = CineTextSecondary,
-                                    fontSize = 13.sp
+                        if (isMobile) {
+                            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                QrCodeView(content = setupUrl, modifier = Modifier.size(140.dp))
+                                CompanionConnectionDetails(
+                                    setupUrl = setupUrl,
+                                    fallbackUrls = companionState.fallbackUrls,
+                                    pin = companionState.pin,
+                                    isMobile = true,
+                                    modifier = Modifier.fillMaxWidth()
                                 )
-                                companionState.lastEventMessage?.let { evt ->
-                                    Text(evt, color = Color(0xFF4CAF50), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                                }
                             }
-                        }
-                    } else {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(18.dp)
-                        ) {
-                            QrCodeView(content = setupUrl, modifier = Modifier.size(150.dp))
-                            Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.weight(1f).wrapContentHeight()) {
-                                Text("Scan with your phone camera", color = CineTextPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                                Text(
-                                    text = "The link stays strictly on your local network and closes automatically when you leave Settings.",
-                                    color = CineTextSecondary,
-                                    fontSize = 13.sp
+                        } else {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(20.dp)
+                            ) {
+                                QrCodeView(content = setupUrl, modifier = Modifier.size(160.dp))
+                                CompanionConnectionDetails(
+                                    setupUrl = setupUrl,
+                                    fallbackUrls = companionState.fallbackUrls,
+                                    pin = companionState.pin,
+                                    isMobile = false,
+                                    modifier = Modifier.weight(1f)
                                 )
-                                companionState.lastEventMessage?.let { evt ->
-                                    Text(evt, color = Color(0xFF4CAF50), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                                }
                             }
                         }
                     }
                 }
 
-                companionState.errorMessage?.let { err ->
-                    Text(err, color = Color(0xFFCF6679), fontSize = 13.sp)
+                companionState.lastEventMessage?.let { evt ->
+                    Text(evt, color = Color(0xFF4CAF50), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
         }
@@ -815,6 +892,54 @@ fun SettingsScreen() {
                 EngineSpecRow("Offline Cache", "Media3 DownloadManager + SimpleCache", isMobile)
             }
         }
+    }
+}
+
+@Composable
+private fun CompanionConnectionDetails(
+    setupUrl: String,
+    fallbackUrls: List<String>,
+    pin: String,
+    isMobile: Boolean,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+        modifier = modifier
+    ) {
+        Text(text = "Open in your phone browser:", color = CineTextSecondary, fontSize = 13.sp)
+        Text(
+            text = setupUrl,
+            color = CineGold,
+            fontSize = if (isMobile) 17.sp else 22.sp,
+            fontWeight = FontWeight.Bold,
+            fontFamily = FontFamily.Monospace,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
+        if (fallbackUrls.isNotEmpty()) {
+            Text(
+                text = "Fallback: ${fallbackUrls.joinToString(" · ")}",
+                color = CineTextSecondary,
+                fontSize = 12.sp,
+                fontFamily = FontFamily.Monospace
+            )
+        }
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(text = "SECURITY PIN FOR PHONE", color = CineTextSecondary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+        Text(
+            text = pin,
+            color = Color(0xFFFFD54F),
+            fontSize = if (isMobile) 24.sp else 30.sp,
+            fontWeight = FontWeight.ExtraBold,
+            fontFamily = FontFamily.Monospace,
+            letterSpacing = 6.sp
+        )
+        Text(
+            text = "Stops automatically when you tap Finish Setup or leave Settings.",
+            color = CineTextSecondary,
+            fontSize = 12.sp
+        )
     }
 }
 
