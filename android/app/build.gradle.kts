@@ -126,7 +126,7 @@ dependencies {
     implementation("androidx.tvprovider:tvprovider:1.0.0")
 
     // AndroidX Media3 (ExoPlayer)
-    val media3Version = "1.5.1"
+    val media3Version = "1.8.0"
     implementation("androidx.media3:media3-exoplayer:$media3Version")
     implementation("androidx.media3:media3-exoplayer-hls:$media3Version")
     implementation("androidx.media3:media3-exoplayer-dash:$media3Version")
@@ -135,6 +135,9 @@ dependencies {
     implementation("androidx.media3:media3-datasource-okhttp:$media3Version")
     implementation("androidx.media3:media3-database:$media3Version")
     implementation("androidx.media3:media3-decoder:$media3Version")
+
+    // Native libass ASS/SSA subtitle renderer for Media3
+    implementation("io.github.peerless2012:ass-media:0.3.0")
 
     val ffmpegDecoderAar = file("libs/lib-decoder-ffmpeg-release.aar")
     val requireFfmpegDecoder = providers.gradleProperty("requireFfmpegDecoder")

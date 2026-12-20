@@ -69,7 +69,8 @@ data class MovieDetailBundle(
     val detail: MovieDetail,
     val cast: List<CastMember>,
     val trailer: VideoItem?,
-    val recommendations: List<MediaItem>
+    val recommendations: List<MediaItem>,
+    val videos: List<VideoItem> = emptyList()
 )
 
 @Immutable
@@ -77,7 +78,8 @@ data class TVDetailBundle(
     val detail: ShowDetail,
     val cast: List<CastMember>,
     val trailer: VideoItem?,
-    val recommendations: List<MediaItem>
+    val recommendations: List<MediaItem>,
+    val videos: List<VideoItem> = emptyList()
 )
 
 @Immutable
@@ -745,12 +747,14 @@ class TMDBService(
             keywords = payload.keywords?.names.orEmpty(),
             contentWarnings = selectMovieContentWarnings(payload.releaseDates?.results)
         )
-        val trailer = selectBestTrailer(payload.videos?.results.orEmpty())
+        val allVideos = payload.videos?.results.orEmpty()
+        val trailer = selectBestTrailer(allVideos)
         val bundle = MovieDetailBundle(
             detail = detail,
             cast = payload.credits?.cast.orEmpty(),
             trailer = trailer,
-            recommendations = recommendationsCache.get("movie:$id").orEmpty()
+            recommendations = recommendationsCache.get("movie:$id").orEmpty(),
+            videos = allVideos
         )
         movieDetailCache.put(id, bundle)
         if (detail.formattedRuntime.isNotEmpty()) {
@@ -788,12 +792,14 @@ class TMDBService(
             keywords = payload.keywords?.names.orEmpty(),
             contentWarnings = selectTVContentWarnings(payload.contentRatings?.results)
         )
-        val trailer = selectBestTrailer(payload.videos?.results.orEmpty())
+        val allVideos = payload.videos?.results.orEmpty()
+        val trailer = selectBestTrailer(allVideos)
         val bundle = TVDetailBundle(
             detail = detail,
             cast = payload.credits?.cast.orEmpty(),
             trailer = trailer,
-            recommendations = recommendationsCache.get("tv:$id").orEmpty()
+            recommendations = recommendationsCache.get("tv:$id").orEmpty(),
+            videos = allVideos
         )
         tvDetailCache.put(id, bundle)
         detail.numberOfSeasons?.takeIf { it > 0 }?.let { count ->

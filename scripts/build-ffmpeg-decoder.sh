@@ -6,7 +6,7 @@ set -euo pipefail
 #
 # Environment flags:
 #   ENABLE_EXTRA_AUDIO_DECODERS=true   Also enable dca (DTS) and truehd decoders (default: false -> ac3 eac3 only)
-#   MEDIA3_VERSION=1.5.1               Must match media3Version in android/app/build.gradle.kts
+#   MEDIA3_VERSION=1.8.0               Must match media3Version in android/app/build.gradle.kts
 #   FFMPEG_BRANCH=release/6.0          FFmpeg LGPLv2.1 branch
 #   NDK_VERSION=26.1.10909125          Android NDK version to use
 #   CMAKE_VERSION=3.22.1               Android SDK CMake version to use
@@ -16,7 +16,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 
-MEDIA3_VERSION="${MEDIA3_VERSION:-1.5.1}"
+MEDIA3_VERSION="${MEDIA3_VERSION:-1.8.0}"
 FFMPEG_BRANCH="${FFMPEG_BRANCH:-release/6.0}"
 NDK_VERSION="${NDK_VERSION:-26.1.10909125}"
 CMAKE_VERSION="${CMAKE_VERSION:-3.22.1}"

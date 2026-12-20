@@ -610,16 +610,16 @@ data class PosterGradientPalette(
     val r2: Float,
     val g2: Float,
     val b2: Float,
-    val accentR: Float = 212f / 255f,
-    val accentG: Float = 175f / 255f,
-    val accentB: Float = 99f / 255f
+    val accentR: Float = 229f / 255f,
+    val accentG: Float = 9f / 255f,
+    val accentB: Float = 20f / 255f
 ) {
     val primaryColor: Color get() = Color(r1, g1, b1)
     val secondaryColor: Color get() = Color(r2, g2, b2)
     val accentColor: Color get() = Color(accentR, accentG, accentB)
 
     companion object {
-        val CineGoldFallback = PosterGradientPalette(
+        val NetflixRedFallback = PosterGradientPalette(
             r1 = 22f / 255f, g1 = 20f / 255f, b1 = 24f / 255f,
             r2 = 12f / 255f, g2 = 12f / 255f, b2 = 16f / 255f
         )

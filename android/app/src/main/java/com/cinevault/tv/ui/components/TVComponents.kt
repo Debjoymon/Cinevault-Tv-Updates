@@ -92,6 +92,7 @@ import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.inset
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -113,7 +114,6 @@ import com.cinevault.tv.ui.theme.AppLayoutMode
 import com.cinevault.tv.ui.theme.CineAccentRed
 import com.cinevault.tv.ui.theme.CineBorder
 import com.cinevault.tv.ui.theme.CineCard
-import com.cinevault.tv.ui.theme.CineGold
 import com.cinevault.tv.ui.theme.CineObsidian
 import com.cinevault.tv.ui.theme.CineSurface
 import com.cinevault.tv.ui.theme.CineTextPrimary
@@ -297,11 +297,12 @@ fun CineTVButton(
     modifier: Modifier = Modifier,
     icon: ImageVector? = null,
     isPrimary: Boolean = false,
-    accentColor: Color = CineGold,
+    accentColor: Color = CineAccentRed,
     enabled: Boolean = true
 ) {
     val container = if (isPrimary) accentColor else CineSurface
-    val content = if (isPrimary) CineObsidian else CineTextPrimary
+    val primaryContent = if (accentColor.luminance() > 0.5f) CineObsidian else Color.White
+    val content = if (isPrimary) primaryContent else CineTextPrimary
     val pillShape = RoundedCornerShape(50)
 
     CineInteractiveSurface(
@@ -312,7 +313,7 @@ fun CineTVButton(
         focusedContainerColor = if (isPrimary) accentColor else CineSurface.copy(alpha = 0.98f),
         borderWidth = 1.dp,
         borderColor = if (isPrimary) Color.Transparent else CineBorder,
-        glowColor = accentColor,
+        glowColor = Color.White,
         focusedScale = 1.05f,
         focusedElevation = 16.dp,
         isPill = true,
@@ -345,10 +346,11 @@ fun CineTVIconButton(
     modifier: Modifier = Modifier,
     size: Dp = 46.dp,
     isActive: Boolean = false,
-    accentColor: Color = CineGold
+    accentColor: Color = CineAccentRed
 ) {
     val bg = if (isActive) accentColor else CineSurface.copy(alpha = 0.85f)
-    val fg = if (isActive) CineObsidian else CineTextPrimary
+    val activeFg = if (accentColor.luminance() > 0.5f) CineObsidian else Color.White
+    val fg = if (isActive) activeFg else CineTextPrimary
 
     CineInteractiveSurface(
         onClick = onClick,
@@ -356,8 +358,8 @@ fun CineTVIconButton(
         containerColor = bg,
         focusedContainerColor = bg,
         borderWidth = 1.dp,
-        borderColor = CineBorder,
-        glowColor = accentColor,
+        borderColor = if (isActive) accentColor else CineBorder,
+        glowColor = Color.White,
         focusedScale = 1.05f,
         focusedElevation = 16.dp,
         isCircle = true,
@@ -375,9 +377,10 @@ fun CineChip(
     isSelected: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    accentColor: Color = CineGold
+    accentColor: Color = CineAccentRed
 ) {
     val pillShape = RoundedCornerShape(50)
+    val selectedContentColor = if (accentColor.luminance() > 0.5f) CineObsidian else Color.White
 
     CineInteractiveSurface(
         onClick = onClick,
@@ -386,7 +389,7 @@ fun CineChip(
         focusedContainerColor = if (isSelected) accentColor else CineSurface,
         borderWidth = 1.dp,
         borderColor = if (isSelected) accentColor else CineBorder,
-        glowColor = accentColor,
+        glowColor = Color.White,
         focusedScale = 1.05f,
         focusedElevation = 14.dp,
         isPill = true,
@@ -395,7 +398,7 @@ fun CineChip(
     ) {
         Text(
             text = text,
-            color = if (isSelected) CineObsidian else CineTextPrimary,
+            color = if (isSelected) selectedContentColor else CineTextPrimary,
             fontSize = 13.sp,
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
@@ -413,7 +416,7 @@ fun CineSeasonDropdown(
     triggerModifier: Modifier = Modifier,
     triggerFocusRequester: FocusRequester? = null,
     isActive: Boolean = true,
-    accentColor: Color = CineGold
+    accentColor: Color = CineAccentRed
 ) {
     val scope = rememberCoroutineScope()
     var expanded by remember { mutableStateOf(false) }
@@ -579,7 +582,7 @@ fun SectionHeaderTV(
     title: String,
     icon: ImageVector? = null,
     onSeeAll: (() -> Unit)? = null,
-    accentColor: Color = CineGold
+    accentColor: Color = CineAccentRed
 ) {
     val isMobile = LocalAppLayoutMode.current == AppLayoutMode.MOBILE
     Row(
@@ -615,8 +618,8 @@ fun SectionHeaderTV(
                 containerColor = Color.Transparent,
                 focusedContainerColor = CineSurface,
                 borderWidth = if (seeAllFocused) 2.dp else 0.dp,
-                borderColor = if (seeAllFocused) accentColor else Color.Transparent,
-                glowColor = accentColor,
+                borderColor = if (seeAllFocused) Color.White else Color.Transparent,
+                glowColor = Color.White,
                 focusedScale = 1.05f,
                 focusedElevation = 12.dp,
                 restingElevation = 0.dp,
@@ -629,7 +632,7 @@ fun SectionHeaderTV(
                     horizontalArrangement = Arrangement.spacedBy(2.dp),
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                 ) {
-                    Text("See all", color = accentColor, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    Text("See all", color = if (seeAllFocused) Color.White else CineTextSecondary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                     Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = accentColor, modifier = Modifier.size(16.dp))
                 }
             }
@@ -663,9 +666,9 @@ fun PosterFallbackBox(
                 modifier = Modifier
                     .size(44.dp)
                     .clip(CircleShape)
-                    .background(CineGold.copy(alpha = 0.12f))
+                    .background(CineAccentRed.copy(alpha = 0.16f))
             ) {
-                Icon(icon, contentDescription = null, tint = CineGold.copy(alpha = 0.85f), modifier = Modifier.size(22.dp))
+                Icon(icon, contentDescription = null, tint = CineAccentRed.copy(alpha = 0.90f), modifier = Modifier.size(22.dp))
             }
             if (!title.isNullOrBlank()) {
                 Text(
@@ -705,7 +708,7 @@ fun MoviePosterCardTV(
     focusRequester: FocusRequester? = null,
     onFocused: (() -> Unit)? = null,
     cardWidth: Dp = 148.dp,
-    accentColor: Color = CineGold,
+    accentColor: Color = CineAccentRed,
     libraryEntry: LibraryEntry? = null,
     progressItem: PlaybackProgressItem? = null,
     personalRating: Int? = null,
@@ -839,11 +842,11 @@ fun MoviePosterCardTV(
                             .align(Alignment.TopEnd)
                             .padding(8.dp)
                             .clip(RoundedCornerShape(6.dp))
-                            .background(CineGold)
+                            .background(CineAccentRed)
                             .padding(horizontal = 6.dp, vertical = 3.dp)
                     ) {
-                        Icon(Icons.Default.Star, contentDescription = null, tint = CineObsidian, modifier = Modifier.size(10.dp))
-                        Text("$personalRating/10", color = CineObsidian, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                        Icon(Icons.Default.Star, contentDescription = null, tint = Color.White, modifier = Modifier.size(10.dp))
+                        Text("$personalRating/10", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                     }
                 } else if (showRatingBadge && (item.voteAverage ?: 0.0) > 0.0) {
                     Row(
@@ -857,8 +860,8 @@ fun MoviePosterCardTV(
                             .border(0.75.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(6.dp))
                             .padding(horizontal = 6.dp, vertical = 3.dp)
                     ) {
-                        Icon(Icons.Default.Star, contentDescription = null, tint = CineGold, modifier = Modifier.size(10.dp))
-                        Text(item.formattedRating, color = CineGold, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                        Icon(Icons.Default.Star, contentDescription = null, tint = CineAccentRed, modifier = Modifier.size(10.dp))
+                        Text(item.formattedRating, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                     }
                 }
 
@@ -910,7 +913,7 @@ fun MoviePosterCardTV(
             if (item.year.isNotEmpty()) {
                 Text(
                     text = item.year,
-                    color = if (isFocused) accentColor else CineTextSecondary,
+                    color = if (isFocused) Color.White else CineTextSecondary,
                     fontSize = 11.sp,
                     maxLines = 1
                 )

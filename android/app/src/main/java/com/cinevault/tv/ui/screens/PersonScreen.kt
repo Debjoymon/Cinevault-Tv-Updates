@@ -54,9 +54,9 @@ import com.cinevault.tv.ui.components.CineTVButton
 import com.cinevault.tv.ui.components.CineTVIconButton
 import com.cinevault.tv.ui.components.MoviePosterCardTV
 import com.cinevault.tv.ui.theme.AppLayoutMode
+import com.cinevault.tv.ui.theme.CineAccentRed
 import com.cinevault.tv.ui.theme.CineBorder
 import com.cinevault.tv.ui.theme.CineCard
-import com.cinevault.tv.ui.theme.CineGold
 import com.cinevault.tv.ui.theme.CineObsidian
 import com.cinevault.tv.ui.theme.CineTextPrimary
 import com.cinevault.tv.ui.theme.CineTextSecondary
@@ -106,7 +106,7 @@ fun PersonScreen(
     ) {
         when {
             isLoading -> {
-                CircularProgressIndicator(color = CineGold, modifier = Modifier.align(Alignment.Center))
+                CircularProgressIndicator(color = CineAccentRed, modifier = Modifier.align(Alignment.Center))
             }
             errorMessage != null -> {
                 Column(
@@ -114,7 +114,7 @@ fun PersonScreen(
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                     modifier = Modifier.align(Alignment.Center)
                 ) {
-                    Icon(Icons.Default.Warning, contentDescription = null, tint = CineGold, modifier = Modifier.size(44.dp))
+                    Icon(Icons.Default.Warning, contentDescription = null, tint = CineAccentRed, modifier = Modifier.size(44.dp))
                     Text("Failed to Load Profile", color = CineTextPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold)
                     Text(errorMessage.orEmpty(), color = CineTextSecondary, fontSize = 14.sp)
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -190,7 +190,7 @@ fun PersonScreen(
                                         fontWeight = FontWeight.Bold
                                     )
                                     if (!p.knownForDepartment.isNullOrBlank()) {
-                                        Text(p.knownForDepartment, color = CineGold, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                                        Text(p.knownForDepartment, color = CineAccentRed, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                                     }
                                     if (!p.placeOfBirth.isNullOrBlank()) {
                                         Text(p.placeOfBirth, color = CineTextSecondary, fontSize = 13.sp)

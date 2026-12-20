@@ -13,6 +13,7 @@ import com.cinevault.tv.network.TMDBService
 import com.cinevault.tv.player.AudioSettingsStore
 import com.cinevault.tv.player.OfflineDownloadManager
 import com.cinevault.tv.player.SourceFilterStore
+import com.cinevault.tv.player.SubtitleSettingsStore
 import com.cinevault.tv.ui.theme.LayoutModeStore
 import okhttp3.Cache
 import okhttp3.OkHttpClient
@@ -42,6 +43,7 @@ class CineVaultApplication : Application(), ImageLoaderFactory {
     val layoutModeStore: LayoutModeStore by lazy { LayoutModeStore(this) }
     val audioSettingsStore: AudioSettingsStore by lazy { AudioSettingsStore(this) }
     val sourceFilterStore: SourceFilterStore by lazy { SourceFilterStore(this) }
+    val subtitleSettingsStore: SubtitleSettingsStore by lazy { SubtitleSettingsStore(this) }
 
     override fun onCreate() {
         super.onCreate()

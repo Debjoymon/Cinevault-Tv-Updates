@@ -26,7 +26,7 @@ import kotlinx.coroutines.launch
 
 enum class HomeCategory(val label: String) {
     HOME("Home"),
-    SHOWS("Shows"),
+    SHOWS("TV Shows"),
     MOVIES("Movies")
 }
 

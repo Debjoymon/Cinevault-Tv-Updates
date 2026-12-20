@@ -24,11 +24,17 @@ import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.audio.AudioCapabilities
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
+import androidx.media3.exoplayer.RenderersFactory
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
+import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.session.MediaSession
 import com.cinevault.tv.model.SubtitleTrackItem
+import io.github.peerless2012.ass.media.AssHandler
+import io.github.peerless2012.ass.media.factory.AssRenderersFactory
+import io.github.peerless2012.ass.media.kt.withAssMkvSupport
+import io.github.peerless2012.ass.media.parser.AssSubtitleParserFactory
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -79,6 +85,8 @@ class CineVaultExoEngine(
     private val onError: ((String) -> Unit)?,
     val audioDecoderMode: AudioDecoderMode = AudioDecoderMode.AUTO,
     val audioPassthroughEnabled: Boolean = true,
+    val libassEnabled: Boolean = true,
+    val libassRenderMode: LibassRenderMode = LibassRenderMode.defaultForDevice(),
     initialStartPositionMs: Long? = null,
     initialPlayWhenReady: Boolean = true,
     initialPlaybackSpeed: Float = 1.0f,
@@ -100,6 +108,8 @@ class CineVaultExoEngine(
     private var wasPlayingBeforeAudioError: Boolean = initialPlayWhenReady
 
     val exoPlayer: ExoPlayer
+    val assHandler: AssHandler?
+    val usesLibassOverlay: Boolean
     private val mediaSession: MediaSession
 
     private val _isPlaying = MutableStateFlow(false)
@@ -126,6 +136,9 @@ class CineVaultExoEngine(
     private val _skipFlashDirection = MutableStateFlow(0)
     val skipFlashDirection: StateFlow<Int> = _skipFlashDirection.asStateFlow()
 
+    private val _skipFlashSeconds = MutableStateFlow(0)
+    val skipFlashSeconds: StateFlow<Int> = _skipFlashSeconds.asStateFlow()
+
     private val _statusBannerText = MutableStateFlow<String?>(null)
     val statusBannerText: StateFlow<String?> = _statusBannerText.asStateFlow()
 
@@ -134,6 +147,9 @@ class CineVaultExoEngine(
 
     private val _nextEpisodeCountdown = MutableStateFlow<Int?>(null)
     val nextEpisodeCountdown: StateFlow<Int?> = _nextEpisodeCountdown.asStateFlow()
+
+    private val _nextEpisodeCountdownTotal = MutableStateFlow(UP_NEXT_CREDITS_WINDOW_SEC)
+    val nextEpisodeCountdownTotal: StateFlow<Int> = _nextEpisodeCountdownTotal.asStateFlow()
 
     private val _nextEpisodeCancelled = MutableStateFlow(false)
     val nextEpisodeCancelled: StateFlow<Boolean> = _nextEpisodeCancelled.asStateFlow()
@@ -236,21 +252,52 @@ class CineVaultExoEngine(
             .build()
 
         val dataSourceFactory = downloadManager.buildPlaybackDataSourceFactory()
-        val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory)
-            .setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(6))
+        val createdAssHandler: AssHandler? = if (libassEnabled) {
+            try {
+                AssHandler(libassRenderMode.toAssRenderType())
+            } catch (_: Throwable) {
+                null
+            }
+        } else {
+            null
+        }
+        assHandler = createdAssHandler
+        usesLibassOverlay = createdAssHandler != null && libassRenderMode.usesOverlayView
+
+        val finalRenderersFactory: RenderersFactory = if (createdAssHandler != null) {
+            AssRenderersFactory(createdAssHandler, renderersFactory)
+        } else {
+            renderersFactory
+        }
+
+        val mediaSourceFactory = if (createdAssHandler != null) {
+            val assSubtitleParserFactory = AssSubtitleParserFactory(createdAssHandler)
+            val extractorsFactory = DefaultExtractorsFactory()
+                .withAssMkvSupport(assSubtitleParserFactory, createdAssHandler)
+            DefaultMediaSourceFactory(dataSourceFactory, extractorsFactory)
+                .setSubtitleParserFactory(assSubtitleParserFactory)
+                .setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(6))
+        } else {
+            DefaultMediaSourceFactory(dataSourceFactory)
+                .setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(6))
+        }
 
         val audioAttributes = AudioAttributes.Builder()
             .setUsage(C.USAGE_MEDIA)
             .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
             .build()
 
-        exoPlayer = ExoPlayer.Builder(context, renderersFactory)
+        exoPlayer = ExoPlayer.Builder(context, finalRenderersFactory)
             .setTrackSelector(trackSelector)
             .setMediaSourceFactory(mediaSourceFactory)
             .setLoadControl(loadControl)
             .setAudioAttributes(audioAttributes, true)
             .setHandleAudioBecomingNoisy(true)
             .build()
+
+        if (createdAssHandler != null) {
+            AssMediaBridge.initHandler(createdAssHandler, exoPlayer)
+        }
 
         applySavedLanguagePreferences()
         if (attachedExternalSubtitle != null) {
@@ -319,10 +366,10 @@ class CineVaultExoEngine(
                         persistCurrentProgress(force = true)
                         if (hasNextEpisode && !_nextEpisodeCancelled.value) {
                             val existing = _nextEpisodeCountdown.value
-                            if (existing != null && existing <= 1) {
-                                triggerNextEpisodeNow()
-                            } else {
-                                startEndOfEpisodeCountdown()
+                            when {
+                                existing != null && existing <= 1 -> triggerNextEpisodeNow()
+                                existing != null && existing in 2..6 -> startEndOfEpisodeCountdown(existing)
+                                else -> startEndOfEpisodeCountdown(5)
                             }
                         } else {
                             showControlsTemporarily(keepVisibleIfPaused = true)
@@ -553,7 +600,9 @@ class CineVaultExoEngine(
         val clamped = if (dur > 0.0) seconds.coerceIn(0.0, dur) else seconds.coerceAtLeast(0.0)
         exoPlayer.seekTo((clamped * 1000.0).toLong())
         _currentTimeSeconds.value = clamped
+        countdownJob?.cancel()
         updateSkipIntroVisibility()
+        checkNearEndNextEpisodeCountdown()
         if (revealControls) {
             showControlsTemporarily()
         } else {
@@ -567,11 +616,19 @@ class CineVaultExoEngine(
         val target = if (dur > 0.0) (base + deltaSeconds).coerceIn(0.0, dur) else (base + deltaSeconds).coerceAtLeast(0.0)
         seekToSeconds(target, revealControls = false)
         if (showFlash) {
-            _skipFlashDirection.value = if (deltaSeconds >= 0) 1 else -1
+            val deltaInt = deltaSeconds.toInt()
+            val dir = if (deltaSeconds >= 0) 1 else -1
+            _skipFlashSeconds.value = if (_skipFlashDirection.value == dir) {
+                _skipFlashSeconds.value + deltaInt
+            } else {
+                deltaInt
+            }
+            _skipFlashDirection.value = dir
             flashJob?.cancel()
             flashJob = scope.launch {
-                delay(700L)
+                delay(850L)
                 _skipFlashDirection.value = 0
+                _skipFlashSeconds.value = 0
             }
         }
     }
@@ -651,6 +708,7 @@ class CineVaultExoEngine(
         _nextEpisodeCancelled.value = true
         _nextEpisodeCountdown.value = null
         countdownJob?.cancel()
+        showStatusBanner("Watching credits")
     }
 
     fun triggerNextEpisodeNow() {
@@ -663,23 +721,31 @@ class CineVaultExoEngine(
     }
 
     private fun checkNearEndNextEpisodeCountdown() {
-        if (!hasNextEpisode || _nextEpisodeCancelled.value) return
+        if (!hasNextEpisode || _nextEpisodeCancelled.value || countdownJob?.isActive == true) return
         val dur = _durationSeconds.value
         val cur = _currentTimeSeconds.value
         if (dur <= 60.0 || cur <= 0.0) return
+        val windowSec = if (dur >= 300.0) UP_NEXT_CREDITS_WINDOW_SEC else 15
         val remaining = ceil(dur - cur).toInt()
-        if (remaining in 1..15) {
+        if (remaining in 1..windowSec) {
+            if (_nextEpisodeCountdown.value == null) {
+                _nextEpisodeCountdownTotal.value = windowSec
+            }
             _nextEpisodeCountdown.value = remaining
-        } else if (_nextEpisodeCountdown.value != null && remaining > 15) {
+        } else if (_nextEpisodeCountdown.value != null && remaining > windowSec) {
             _nextEpisodeCountdown.value = null
         }
     }
 
-    private fun startEndOfEpisodeCountdown() {
+    private fun startEndOfEpisodeCountdown(startSeconds: Int = 5) {
         if (countdownJob?.isActive == true) return
-        _nextEpisodeCountdown.value = 5
+        val clampedStart = startSeconds.coerceIn(1, UP_NEXT_CREDITS_WINDOW_SEC)
+        if (_nextEpisodeCountdown.value == null) {
+            _nextEpisodeCountdownTotal.value = clampedStart
+        }
+        _nextEpisodeCountdown.value = clampedStart
         countdownJob = scope.launch {
-            for (tick in 4 downTo 0) {
+            for (tick in (clampedStart - 1) downTo 0) {
                 delay(1000L)
                 if (_nextEpisodeCancelled.value) return@launch
                 _nextEpisodeCountdown.value = tick
@@ -990,10 +1056,12 @@ class CineVaultExoEngine(
         scope.cancel()
         mediaSession.release()
         exoPlayer.release()
+        assHandler?.let { AssMediaBridge.releaseHandler(it) }
     }
 
     companion object {
         val SUPPORTED_PLAYBACK_SPEEDS = listOf(0.75f, 1.0f, 1.25f, 1.5f, 2.0f)
+        private const val UP_NEXT_CREDITS_WINDOW_SEC = 30
         private const val PREF_AUDIO_LANG = "preferred_audio_lang"
         private const val PREF_SUB_LANG = "preferred_sub_lang"
     }

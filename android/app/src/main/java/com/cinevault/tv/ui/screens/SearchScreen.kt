@@ -40,6 +40,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
@@ -53,9 +54,9 @@ import com.cinevault.tv.ui.components.CineTVIconButton
 import com.cinevault.tv.ui.components.MoviePosterCardTV
 import com.cinevault.tv.ui.components.tvFocusHighlight
 import com.cinevault.tv.ui.theme.AppLayoutMode
+import com.cinevault.tv.ui.theme.CineAccentRed
 import com.cinevault.tv.ui.theme.CineBorder
 import com.cinevault.tv.ui.theme.CineCard
-import com.cinevault.tv.ui.theme.CineGold
 import com.cinevault.tv.ui.theme.CineObsidian
 import com.cinevault.tv.ui.theme.CineTextPrimary
 import com.cinevault.tv.ui.theme.CineTextSecondary
@@ -168,7 +169,7 @@ fun SearchScreen(
                 value = query,
                 onValueChange = { query = it },
                 placeholder = { Text("Search movies, TV shows, cast...", color = CineTextSecondary) },
-                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = CineGold) },
+                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = CineAccentRed) },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(
@@ -195,9 +196,9 @@ fun SearchScreen(
                     unfocusedContainerColor = CineCard,
                     focusedTextColor = CineTextPrimary,
                     unfocusedTextColor = CineTextPrimary,
-                    focusedBorderColor = CineGold,
+                    focusedBorderColor = Color.White,
                     unfocusedBorderColor = CineBorder,
-                    cursorColor = CineGold
+                    cursorColor = CineAccentRed
                 ),
                 shape = searchShape,
                 modifier = Modifier
@@ -205,7 +206,7 @@ fun SearchScreen(
                     .tvFocusHighlight(
                         isFocused = searchFocused,
                         shape = searchShape,
-                        glowColor = CineGold,
+                        glowColor = Color.White,
                         focusedScale = 1.015f,
                         focusedElevation = 14.dp,
                         restingElevation = 0.dp,
@@ -292,13 +293,13 @@ fun SearchScreen(
         when {
             isSearching -> {
                 Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
-                    CircularProgressIndicator(color = CineGold)
+                    CircularProgressIndicator(color = CineAccentRed)
                 }
             }
             searchError != null -> {
                 Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Icon(Icons.Default.Warning, contentDescription = null, tint = CineGold, modifier = Modifier.size(42.dp))
+                        Icon(Icons.Default.Warning, contentDescription = null, tint = CineAccentRed, modifier = Modifier.size(42.dp))
                         Text(searchError.orEmpty(), color = CineTextSecondary, fontSize = 16.sp)
                     }
                 }

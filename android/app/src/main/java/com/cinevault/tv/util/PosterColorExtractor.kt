@@ -62,7 +62,7 @@ object PosterColorExtractor {
         )
         val secondaryInt = palette.getMutedColor(dominantInt)
         val vibrantInt = palette.getVibrantColor(
-            palette.getLightVibrantColor(AndroidColor.rgb(212, 175, 99))
+            palette.getLightVibrantColor(AndroidColor.rgb(229, 9, 20))
         )
 
         val primary = contrastSafeDarkRGB(dominantInt, maxLuminance = 0.036, minLuminance = 0.008)
@@ -113,7 +113,7 @@ object PosterColorExtractor {
         val hsv = FloatArray(3)
         AndroidColor.colorToHSV(chosenInt, hsv)
         if (hsv[1] < 0.18f) {
-            return floatArrayOf(212f / 255f, 175f / 255f, 99f / 255f)
+            return floatArrayOf(229f / 255f, 9f / 255f, 20f / 255f)
         }
         hsv[1] = (hsv[1] * 1.15f).coerceIn(0.46f, 0.88f)
         hsv[2] = hsv[2].coerceIn(0.72f, 0.94f)

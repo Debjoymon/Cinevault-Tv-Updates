@@ -74,9 +74,9 @@ import com.cinevault.tv.ui.components.CineTVButton
 import com.cinevault.tv.ui.components.CineTVIconButton
 import com.cinevault.tv.ui.player.ExoPlayerScreen
 import com.cinevault.tv.ui.theme.AppLayoutMode
+import com.cinevault.tv.ui.theme.CineAccentRed
 import com.cinevault.tv.ui.theme.CineBorder
 import com.cinevault.tv.ui.theme.CineCard
-import com.cinevault.tv.ui.theme.CineGold
 import com.cinevault.tv.ui.theme.CineObsidian
 import com.cinevault.tv.ui.theme.CineSurface
 import com.cinevault.tv.ui.theme.CineTextPrimary
@@ -185,39 +185,56 @@ fun WatchScreen(
         target.year.takeIf { it.isNotEmpty() }
     }
 
-    val nextEpisodeCandidate: Triple<Int, Int, String>? = remember(target, loadedSeasons, episodes, selectedSeason, selectedEpisode) {
-        if (target.mediaType != MediaType.TV) null
-        else if (episodes.isNotEmpty()) {
+    val nextEpisodeItem: EpisodeItem? = remember(target, episodes, selectedEpisode) {
+        if (target.mediaType != MediaType.TV || episodes.isEmpty()) null
+        else {
             val idx = episodes.indexOfFirst { it.episodeNumber == selectedEpisode }
-            if (idx >= 0 && idx + 1 < episodes.size) {
-                val nextEp = episodes[idx + 1]
-                Triple(selectedSeason, nextEp.episodeNumber, "S%02dE%02d · %s".format(java.util.Locale.US, selectedSeason, nextEp.episodeNumber, nextEp.name))
-            } else {
-                val nextSeason = loadedSeasons.map { it.seasonNumber }.filter { it > selectedSeason }.sorted().firstOrNull()
-                nextSeason?.let { Triple(it, 1, "S%02dE01".format(java.util.Locale.US, it)) }
-            }
+            if (idx >= 0 && idx + 1 < episodes.size) episodes[idx + 1] else null
+        }
+    }
+
+    val nextEpisodeCandidate: Triple<Int, Int, String>? = remember(target, loadedSeasons, episodes, nextEpisodeItem, selectedSeason, selectedEpisode) {
+        if (target.mediaType != MediaType.TV) null
+        else if (nextEpisodeItem != null) {
+            Triple(selectedSeason, nextEpisodeItem.episodeNumber, "S%02dE%02d · %s".format(java.util.Locale.US, selectedSeason, nextEpisodeItem.episodeNumber, nextEpisodeItem.name))
+        } else if (episodes.isNotEmpty()) {
+            val nextSeason = loadedSeasons.map { it.seasonNumber }.filter { it > selectedSeason }.sorted().firstOrNull()
+            nextSeason?.let { Triple(it, 1, "S%02dE01".format(java.util.Locale.US, it)) }
         } else {
             Triple(selectedSeason, selectedEpisode + 1, "S%02dE%02d".format(java.util.Locale.US, selectedSeason, selectedEpisode + 1))
         }
     }
 
     suspend fun fetchAddonStreams(resolvedImdb: String?): List<ParsedStream> {
-        val idToUse = resolvedImdb?.takeIf { it.isNotBlank() } ?: return emptyList()
         if (addons.none { it.enabled }) return emptyList()
         isLoadingStreams = true
-        val res = AddonService.fetchStreams(
-            mediaType = target.mediaType,
-            imdbId = idToUse,
-            season = if (target.mediaType == MediaType.TV) selectedSeason else null,
-            episode = if (target.mediaType == MediaType.TV) selectedEpisode else null,
-            addons = addons
-        )
-        streams = res.streams
-        subtitles = res.subtitles
-        addonErrors = res.errors
-        isLoadingStreams = false
-        val direct = res.streams.filter { it.isDirectInAppPlayable }
-        return SourceFilterEngine.filterAndSort(direct, sourceFilterConfig).matched
+        return try {
+            var idToUse = resolvedImdb?.takeIf { it.isNotBlank() }
+            if (idToUse == null && target.tmdbId > 0) {
+                idToUse = tmdb.resolveImdbId(target.tmdbId, target.mediaType)
+                if (!idToUse.isNullOrBlank()) {
+                    imdbId = idToUse
+                }
+            }
+            if (idToUse.isNullOrBlank()) {
+                addonErrors = listOf("Unable to resolve IMDb ID for this title")
+                return emptyList()
+            }
+            val res = AddonService.fetchStreams(
+                mediaType = target.mediaType,
+                imdbId = idToUse,
+                season = if (target.mediaType == MediaType.TV) selectedSeason else null,
+                episode = if (target.mediaType == MediaType.TV) selectedEpisode else null,
+                addons = addons
+            )
+            streams = res.streams
+            subtitles = res.subtitles
+            addonErrors = res.errors
+            val direct = res.streams.filter { it.isDirectInAppPlayable }
+            SourceFilterEngine.filterAndSort(direct, sourceFilterConfig).matched
+        } finally {
+            isLoadingStreams = false
+        }
     }
 
     LaunchedEffect(target.id) {
@@ -299,6 +316,8 @@ fun WatchScreen(
             subtitle = playerSubtitleLabel,
             resumeTimeSeconds = resumeSecondsForPlayer,
             nextEpisodeLabel = nextEpisodeCandidate?.third,
+            nextEpisodeStillUrl = nextEpisodeItem?.stillURL,
+            nextEpisodeOverview = nextEpisodeItem?.overview?.takeIf { it.isNotBlank() },
             externalSubtitles = subtitles,
             isSeries = target.mediaType == MediaType.TV,
             seasonNumbers = seasonNumsForPlayer,
@@ -532,7 +551,7 @@ fun WatchScreen(
                             overflow = TextOverflow.Ellipsis
                         )
                         playerSubtitleLabel?.let {
-                            Text(it, color = CineGold, fontSize = if (isMobile) 13.sp else 14.sp)
+                            Text(it, color = CineAccentRed, fontSize = if (isMobile) 13.sp else 14.sp, fontWeight = FontWeight.SemiBold)
                         }
                     }
                 }
@@ -690,7 +709,7 @@ fun WatchScreen(
                                 .background(CineCard)
                                 .padding(20.dp)
                         ) {
-                            CircularProgressIndicator(color = CineGold, modifier = Modifier.size(28.dp))
+                            CircularProgressIndicator(color = CineAccentRed, modifier = Modifier.size(28.dp))
                             Text("Querying ${enabledAddons.size} addon(s)...", color = CineTextSecondary, fontSize = 15.sp)
                         }
                     }
@@ -725,9 +744,14 @@ fun WatchScreen(
                                 )
                             } else {
                                 Text("No direct streams returned for this title", color = CineTextPrimary, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-                                addonErrors.firstOrNull()?.let {
-                                    Text(it, color = CineTextSecondary, fontSize = 13.sp)
+                                addonErrors.forEach { err ->
+                                    Text(err, color = CineTextSecondary, fontSize = 13.sp)
                                 }
+                                CineTVButton(
+                                    text = "Retry",
+                                    isPrimary = true,
+                                    onClick = { scope.launch { fetchAddonStreams(imdbId) } }
+                                )
                             }
                         }
                     }
@@ -866,24 +890,25 @@ fun WatchScreen(
                                             stream.resolution?.let { res ->
                                                 Text(
                                                     text = res,
-                                                    color = CineObsidian,
+                                                    color = Color.White,
                                                     fontSize = 11.sp,
                                                     fontWeight = FontWeight.Bold,
                                                     modifier = Modifier
                                                         .clip(RoundedCornerShape(4.dp))
-                                                        .background(CineGold)
+                                                        .background(CineAccentRed)
                                                         .padding(horizontal = 6.dp, vertical = 2.dp)
                                                 )
                                             }
                                             stream.codec?.let { codec ->
                                                 Text(
                                                     text = codec,
-                                                    color = CineGold,
+                                                    color = Color.White,
                                                     fontSize = 11.sp,
                                                     fontWeight = FontWeight.SemiBold,
                                                     modifier = Modifier
                                                         .clip(RoundedCornerShape(4.dp))
                                                         .background(CineObsidian)
+                                                        .border(1.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(4.dp))
                                                         .padding(horizontal = 6.dp, vertical = 2.dp)
                                                 )
                                             }
@@ -918,7 +943,7 @@ fun WatchScreen(
                                     Icon(
                                         imageVector = Icons.Default.PlayCircle,
                                         contentDescription = "Play in ExoPlayer",
-                                        tint = CineGold,
+                                        tint = if (streamFocused) Color.White else CineAccentRed,
                                         modifier = Modifier.size(if (isMobile) 30.dp else 34.dp)
                                     )
                                 }

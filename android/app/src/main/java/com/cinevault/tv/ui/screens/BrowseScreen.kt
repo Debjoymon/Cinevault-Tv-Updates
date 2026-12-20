@@ -77,9 +77,9 @@ import com.cinevault.tv.ui.components.CineInteractiveSurface
 import com.cinevault.tv.ui.components.CineTVButton
 import com.cinevault.tv.ui.components.MoviePosterCardTV
 import com.cinevault.tv.ui.theme.AppLayoutMode
+import com.cinevault.tv.ui.theme.CineAccentRed
 import com.cinevault.tv.ui.theme.CineBorder
 import com.cinevault.tv.ui.theme.CineCard
-import com.cinevault.tv.ui.theme.CineGold
 import com.cinevault.tv.ui.theme.CineObsidian
 import com.cinevault.tv.ui.theme.CineSurface
 import com.cinevault.tv.ui.theme.CineTextPrimary
@@ -126,7 +126,7 @@ private val moodGenreHubs = listOf(
     MoodGenreHub("comedy", "Feel-Good Comedy", "35", "35", Icons.Default.Mood, 0xFFFFB300),
     MoodGenreHub("scifi", "Sci-Fi Worlds", "878", "10765", Icons.Default.RocketLaunch, 0xFF00ACC1),
     MoodGenreHub("suspense", "Dark Suspense", "53", "80|9648", Icons.Default.Visibility, 0xFF8E24AA),
-    MoodGenreHub("drama", "Prestige Drama", "18", "18", Icons.Default.TheaterComedy, 0xFFD4AF37),
+    MoodGenreHub("drama", "Prestige Drama", "18", "18", Icons.Default.TheaterComedy, 0xFFE50914),
     MoodGenreHub("animation", "Anime & Animation", "16", "16", Icons.Default.AutoAwesome, 0xFFFB8C00),
     MoodGenreHub("horror", "Late-Night Horror", "27", "9648|10765", Icons.Default.NightsStay, 0xFFC62828),
     MoodGenreHub("crime", "Crime & Mystery", "80|9648", "80|9648", Icons.Default.Gavel, 0xFF5C6BC0),
@@ -309,7 +309,7 @@ fun BrowseScreen(
                             Icon(
                                 imageVector = Icons.Default.Explore,
                                 contentDescription = null,
-                                tint = CineGold,
+                                tint = CineAccentRed,
                                 modifier = Modifier.size(if (isMobile) 20.dp else 24.dp)
                             )
                             Text(
@@ -385,7 +385,7 @@ fun BrowseScreen(
                         Icon(
                             imageVector = Icons.Default.Language,
                             contentDescription = null,
-                            tint = CineGold,
+                            tint = CineAccentRed,
                             modifier = Modifier.size(15.dp)
                         )
                         Text(
@@ -468,7 +468,7 @@ fun BrowseScreen(
                         Icon(
                             imageVector = Icons.Default.Warning,
                             contentDescription = null,
-                            tint = CineGold,
+                            tint = CineAccentRed,
                             modifier = Modifier.size(38.dp)
                         )
                         Text(
@@ -542,7 +542,7 @@ fun BrowseScreen(
                         ) {
                             if (isLoadingMore) {
                                 CircularProgressIndicator(
-                                    color = CineGold,
+                                    color = CineAccentRed,
                                     strokeWidth = 3.dp,
                                     modifier = Modifier.size(28.dp)
                                 )
@@ -606,7 +606,7 @@ private fun MoodGenreHubCard(
             Icon(
                 imageVector = hub.icon,
                 contentDescription = null,
-                tint = if (isSelected) CineGold else accent,
+                tint = if (isSelected) Color.White else accent,
                 modifier = Modifier.size(if (compact) 18.dp else 20.dp)
             )
             Text(

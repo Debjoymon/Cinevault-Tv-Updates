@@ -72,9 +72,9 @@ import com.cinevault.tv.ui.components.MoviePosterCardTV
 import com.cinevault.tv.ui.components.PosterFallbackBox
 import com.cinevault.tv.ui.player.ExoPlayerScreen
 import com.cinevault.tv.ui.theme.AppLayoutMode
+import com.cinevault.tv.ui.theme.CineAccentRed
 import com.cinevault.tv.ui.theme.CineBorder
 import com.cinevault.tv.ui.theme.CineCard
-import com.cinevault.tv.ui.theme.CineGold
 import com.cinevault.tv.ui.theme.CineObsidian
 import com.cinevault.tv.ui.theme.CineTextPrimary
 import com.cinevault.tv.ui.theme.CineTextSecondary
@@ -257,13 +257,13 @@ fun LibraryScreen(
                                         overflow = TextOverflow.Ellipsis
                                     )
                                     dl.subtitle?.takeIf { it.isNotBlank() }?.let {
-                                        Text(it, color = CineGold, fontSize = 13.sp)
+                                        Text(it, color = CineTextSecondary, fontSize = 13.sp)
                                     }
                                     when (dl.state) {
                                         OfflineDownloadState.DOWNLOADING -> {
                                             LinearProgressIndicator(
                                                 progress = { dl.progress.toFloat().coerceIn(0f, 1f) },
-                                                color = CineGold,
+                                                color = CineAccentRed,
                                                 trackColor = CineObsidian,
                                                 modifier = Modifier.fillMaxWidth(0.75f)
                                             )
@@ -435,12 +435,12 @@ fun LibraryScreen(
                     }
                     showClearDialog = false
                 }) {
-                    Text("Clear", color = Color(0xFFCF6679))
+                    Text("Clear", color = CineAccentRed)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showClearDialog = false }) {
-                    Text("Cancel", color = CineGold)
+                    Text("Cancel", color = Color.White)
                 }
             }
         )
@@ -457,7 +457,7 @@ private fun LibraryEmptyTV(title: String, subtitle: String) {
                 .widthIn(max = 480.dp)
                 .padding(horizontal = 16.dp)
         ) {
-            Icon(Icons.Default.Bookmark, contentDescription = null, tint = CineGold, modifier = Modifier.size(52.dp))
+            Icon(Icons.Default.Bookmark, contentDescription = null, tint = CineAccentRed, modifier = Modifier.size(52.dp))
             Text(title, color = CineTextPrimary, fontSize = 22.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
             Text(subtitle, color = CineTextSecondary, fontSize = 14.sp, textAlign = TextAlign.Center)
         }

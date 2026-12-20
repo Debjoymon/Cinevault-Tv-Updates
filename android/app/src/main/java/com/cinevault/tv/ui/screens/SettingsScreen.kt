@@ -1,6 +1,9 @@
 package com.cinevault.tv.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -22,15 +25,19 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Audiotrack
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ContentPaste
@@ -42,6 +49,7 @@ import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Smartphone
+import androidx.compose.material.icons.filled.Subtitles
 import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
@@ -71,6 +79,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalFocusManager
@@ -80,6 +89,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
@@ -90,18 +100,20 @@ import com.cinevault.tv.network.AddonService
 import com.cinevault.tv.network.CompanionSetupServer
 import com.cinevault.tv.network.SetupAddonInfo
 import com.cinevault.tv.player.AudioDecoderMode
+import com.cinevault.tv.player.LibassRenderMode
 import com.cinevault.tv.player.SOURCE_LANGUAGE_OPTIONS
 import com.cinevault.tv.player.SourceExcludeTag
 import com.cinevault.tv.player.SourceSortPriority
 import com.cinevault.tv.player.isFfmpegExtensionAvailable
+import com.cinevault.tv.player.isLibassAvailable
 import com.cinevault.tv.ui.components.CineChip
 import com.cinevault.tv.ui.components.CineTVButton
 import com.cinevault.tv.ui.components.CineTVIconButton
 import com.cinevault.tv.ui.components.tvFocusHighlight
 import com.cinevault.tv.ui.theme.AppLayoutMode
+import com.cinevault.tv.ui.theme.CineAccentRed
 import com.cinevault.tv.ui.theme.CineBorder
 import com.cinevault.tv.ui.theme.CineCard
-import com.cinevault.tv.ui.theme.CineGold
 import com.cinevault.tv.ui.theme.CineObsidian
 import com.cinevault.tv.ui.theme.CineSurface
 import com.cinevault.tv.ui.theme.CineTextPrimary
@@ -122,6 +134,7 @@ fun SettingsScreen() {
     val layoutStore = app.layoutModeStore
     val audioStore = app.audioSettingsStore
     val sourceFilterStore = app.sourceFilterStore
+    val subtitleStore = app.subtitleSettingsStore
     val scope = rememberCoroutineScope()
     val focusManager = LocalFocusManager.current
     val clipboard = LocalClipboardManager.current
@@ -136,7 +149,10 @@ fun SettingsScreen() {
     val audioDecoderMode by audioStore.decoderMode.collectAsState()
     val passthroughEnabled by audioStore.passthroughEnabled.collectAsState()
     val sourceFilterConfig by sourceFilterStore.config.collectAsState()
+    val libassEnabled by subtitleStore.libassEnabled.collectAsState()
+    val libassRenderMode by subtitleStore.renderMode.collectAsState()
     val ffmpegAvailable = remember { isFfmpegExtensionAvailable() }
+    val libassAvailable = remember { isLibassAvailable() }
     val savedApiKey by tmdb.userApiKey.collectAsState()
     val addons by store.addons.collectAsState()
     var showLicencesDialog by remember { mutableStateOf(false) }
@@ -212,28 +228,156 @@ fun SettingsScreen() {
         }
     }
 
-    Box(modifier = Modifier.fillMaxSize()) {
-        LazyColumn(
-            contentPadding = PaddingValues(
-                start = hPad,
-                end = hPad,
-                top = if (isMobile) 18.dp else 12.dp,
-                bottom = if (isMobile) 18.dp else 27.dp
-            ),
-            verticalArrangement = Arrangement.spacedBy(if (isMobile) 16.dp else 22.dp),
-            modifier = Modifier
-                .fillMaxSize()
-                .background(CineObsidian)
-        ) {
-        item {
-            Text(
-                text = "Settings",
-                color = CineTextPrimary,
-                fontSize = if (isMobile) 22.sp else 28.sp,
-                fontWeight = FontWeight.Bold
-            )
-        }
+    var selectedCategory by remember { mutableStateOf(SettingsCategory.APPEARANCE) }
+    var mobileOpenCategory by remember { mutableStateOf<SettingsCategory?>(null) }
+    val detailListState = rememberLazyListState()
 
+    val activeCategory: SettingsCategory? = if (isMobile) mobileOpenCategory else selectedCategory
+    val categorySubtitle: (SettingsCategory) -> String = { cat ->
+        when (cat) {
+            SettingsCategory.APPEARANCE ->
+                if (activeLayoutMode == AppLayoutMode.MOBILE) "Mobile Touch" else "Android TV"
+            SettingsCategory.PLAYBACK -> {
+                val subPart = if (libassEnabled) "libass ${libassRenderMode.shortLabel}" else "Standard subs"
+                "${audioDecoderMode.shortLabel} · $subPart"
+            }
+            SettingsCategory.SOURCES -> {
+                val ap = if (sourceFilterConfig.autoPlayFirstSource) "Auto-play ON" else "Picker"
+                val excl = sourceFilterConfig.excludedTags.size
+                if (excl > 0) "$ap · $excl excluded" else ap
+            }
+            SettingsCategory.ADDONS_API -> {
+                val enabledCount = addons.count { it.enabled }
+                val keyPart = if (savedApiKey.isNotBlank()) "Key set" else "No key"
+                "$keyPart · $enabledCount addon${if (enabledCount == 1) "" else "s"}"
+            }
+            SettingsCategory.ABOUT -> "Media3 ExoPlayer & licences"
+        }
+    }
+
+    LaunchedEffect(activeCategory) {
+        detailListState.scrollToItem(0)
+    }
+
+    BackHandler(enabled = isMobile && mobileOpenCategory != null && !showLicencesDialog) {
+        mobileOpenCategory = null
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(CineObsidian)
+    ) {
+        if (isMobile && mobileOpenCategory == null) {
+            // Mobile Category Index Page
+            LazyColumn(
+                contentPadding = PaddingValues(horizontal = hPad, vertical = 18.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.fillMaxSize()
+            ) {
+                item(key = "settings_mobile_header") {
+                    Text(
+                        text = "Settings",
+                        color = CineTextPrimary,
+                        fontSize = 24.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(bottom = 4.dp)
+                    )
+                }
+                items(SettingsCategory.entries, key = { it.name }) { category ->
+                    SettingsCategoryRow(
+                        category = category,
+                        subtitle = categorySubtitle(category),
+                        isSelected = false,
+                        showChevron = true,
+                        onClick = { mobileOpenCategory = category }
+                    )
+                }
+            }
+        } else {
+            Row(modifier = Modifier.fillMaxSize()) {
+                // TV / Wide Left Category Sidebar
+                if (!isMobile) {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier
+                            .width(276.dp)
+                            .fillMaxHeight()
+                            .padding(start = hPad, end = 20.dp, top = 12.dp, bottom = 27.dp)
+                    ) {
+                        Text(
+                            text = "Settings",
+                            color = CineTextPrimary,
+                            fontSize = 26.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(bottom = 8.dp)
+                        )
+                        SettingsCategory.entries.forEach { category ->
+                            SettingsCategoryRow(
+                                category = category,
+                                subtitle = categorySubtitle(category),
+                                isSelected = selectedCategory == category,
+                                showChevron = false,
+                                onClick = { selectedCategory = category }
+                            )
+                        }
+                    }
+                    Box(
+                        modifier = Modifier
+                            .width(1.dp)
+                            .fillMaxHeight()
+                            .padding(vertical = 20.dp)
+                            .background(CineBorder)
+                    )
+                }
+
+                // Active Category Content Pane
+                LazyColumn(
+                    state = detailListState,
+                    contentPadding = PaddingValues(
+                        start = if (isMobile) hPad else 28.dp,
+                        end = hPad,
+                        top = if (isMobile) 18.dp else 12.dp,
+                        bottom = if (isMobile) 24.dp else 27.dp
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(if (isMobile) 16.dp else 20.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                ) {
+                    item(key = "settings_pane_header") {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            if (isMobile) {
+                                CineTVIconButton(
+                                    icon = Icons.AutoMirrored.Filled.ArrowBack,
+                                    contentDescription = "Back to Settings",
+                                    size = 40.dp,
+                                    onClick = { mobileOpenCategory = null }
+                                )
+                            }
+                            Column {
+                                Text(
+                                    text = activeCategory?.title ?: "Settings",
+                                    color = CineTextPrimary,
+                                    fontSize = if (isMobile) 21.sp else 24.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                activeCategory?.description?.let { desc ->
+                                    Text(
+                                        text = desc,
+                                        color = CineTextSecondary,
+                                        fontSize = 13.sp
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+        if (activeCategory == SettingsCategory.APPEARANCE) {
         // Layout & Input Mode Card
         item {
             Column(
@@ -249,7 +393,7 @@ fun SettingsScreen() {
                     Icon(
                         imageVector = if (isMobile) Icons.Default.Smartphone else Icons.Default.Tv,
                         contentDescription = null,
-                        tint = CineGold
+                        tint = CineAccentRed
                     )
                     Text("Layout & Input Mode", color = CineTextPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                 }
@@ -312,8 +456,8 @@ fun SettingsScreen() {
                         checked = !rememberChoice,
                         onCheckedChange = { ask -> layoutStore.setAskOnStartup(ask) },
                         colors = SwitchDefaults.colors(
-                            checkedThumbColor = CineObsidian,
-                            checkedTrackColor = CineGold
+                            checkedThumbColor = Color.White,
+                            checkedTrackColor = CineAccentRed
                         )
                     )
                 }
@@ -327,7 +471,7 @@ fun SettingsScreen() {
                         .tvFocusHighlight(
                             isFocused = autoplaySwitchFocused,
                             shape = RoundedCornerShape(12.dp),
-                            glowColor = CineGold,
+                            glowColor = Color.White,
                             focusedScale = 1.02f,
                             focusedElevation = 12.dp,
                             restingElevation = 0.dp,
@@ -365,14 +509,17 @@ fun SettingsScreen() {
                         checked = autoplayPreviews,
                         onCheckedChange = { enabled -> layoutStore.setAutoplayPreviews(enabled) },
                         colors = SwitchDefaults.colors(
-                            checkedThumbColor = CineObsidian,
-                            checkedTrackColor = CineGold
+                            checkedThumbColor = Color.White,
+                            checkedTrackColor = CineAccentRed
                         )
                     )
                 }
             }
         }
 
+        }
+
+        if (activeCategory == SettingsCategory.PLAYBACK) {
         // Audio Playback Card
         item {
             Column(
@@ -385,7 +532,7 @@ fun SettingsScreen() {
                     .padding(cardPad)
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Icon(Icons.Default.Audiotrack, contentDescription = null, tint = CineGold)
+                    Icon(Icons.Default.Audiotrack, contentDescription = null, tint = CineAccentRed)
                     Text("Audio Playback", color = CineTextPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                 }
 
@@ -434,7 +581,7 @@ fun SettingsScreen() {
                         .tvFocusHighlight(
                             isFocused = passthroughSwitchFocused,
                             shape = RoundedCornerShape(12.dp),
-                            glowColor = CineGold,
+                            glowColor = Color.White,
                             focusedScale = 1.02f,
                             focusedElevation = 12.dp,
                             restingElevation = 0.dp,
@@ -476,14 +623,136 @@ fun SettingsScreen() {
                         checked = passthroughEnabled,
                         onCheckedChange = { enabled -> audioStore.setPassthroughEnabled(enabled) },
                         colors = SwitchDefaults.colors(
-                            checkedThumbColor = CineObsidian,
-                            checkedTrackColor = CineGold
+                            checkedThumbColor = Color.White,
+                            checkedTrackColor = CineAccentRed
                         )
                     )
                 }
             }
         }
 
+        // Subtitles (libass) Card
+        item {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(CineCard)
+                    .border(1.dp, CineBorder, RoundedCornerShape(16.dp))
+                    .padding(cardPad)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Icon(Icons.Default.Subtitles, contentDescription = null, tint = CineAccentRed)
+                    Text("Subtitles (libass)", color = CineTextPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                }
+
+                Text(
+                    text = "Uses native libass for full ASS/SSA subtitle styling, positioning, karaoke effects, animations, and embedded MKV fonts.",
+                    color = CineTextSecondary,
+                    fontSize = 13.sp
+                )
+
+                var libassSwitchFocused by remember { mutableStateOf(false) }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .tvFocusHighlight(
+                            isFocused = libassSwitchFocused,
+                            shape = RoundedCornerShape(12.dp),
+                            glowColor = Color.White,
+                            focusedScale = 1.02f,
+                            focusedElevation = 12.dp,
+                            restingElevation = 0.dp,
+                            cornerRadius = 12.dp
+                        )
+                        .background(CineSurface, RoundedCornerShape(12.dp))
+                        .border(
+                            width = if (libassSwitchFocused) 2.5.dp else 0.dp,
+                            color = if (libassSwitchFocused) Color.White else Color.Transparent,
+                            shape = RoundedCornerShape(12.dp)
+                        )
+                        .onFocusChanged { libassSwitchFocused = it.hasFocus }
+                        .clickable { subtitleStore.setLibassEnabled(!libassEnabled) }
+                        .defaultMinSize(minHeight = if (isMobile) 64.dp else 72.dp)
+                        .padding(horizontal = 16.dp, vertical = 14.dp)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .wrapContentHeight()
+                    ) {
+                        Text(
+                            text = "Enable libass renderer",
+                            color = CineTextPrimary,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = if (libassEnabled) {
+                                "On — renders ASS/SSA tracks with libass and embedded fonts"
+                            } else {
+                                "Off — uses Media3's built-in SubtitleView for all tracks"
+                            },
+                            color = CineTextSecondary,
+                            fontSize = 14.sp
+                        )
+                    }
+                    Switch(
+                        checked = libassEnabled,
+                        onCheckedChange = { enabled -> subtitleStore.setLibassEnabled(enabled) },
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = Color.White,
+                            checkedTrackColor = CineAccentRed
+                        )
+                    )
+                }
+
+                if (libassEnabled) {
+                    Text(
+                        text = "Render mode",
+                        color = CineTextPrimary,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        LibassRenderMode.entries.forEach { mode ->
+                            CineChip(
+                                text = mode.label,
+                                isSelected = libassRenderMode == mode,
+                                onClick = { subtitleStore.setRenderMode(mode) }
+                            )
+                        }
+                    }
+
+                    Text(
+                        text = libassRenderMode.description,
+                        color = CineTextSecondary,
+                        fontSize = 13.sp
+                    )
+                }
+
+                Text(
+                    text = if (libassAvailable) {
+                        "libass native subtitle renderer is bundled in this build."
+                    } else {
+                        "libass native subtitle renderer is not bundled in this build."
+                    },
+                    color = if (libassAvailable) Color(0xFF81C784) else CineTextSecondary,
+                    fontSize = 12.sp
+                )
+            }
+        }
+
+        }
+
+        if (activeCategory == SettingsCategory.SOURCES) {
         // Source Filtering & Auto-Play Card
         item {
             Column(
@@ -505,7 +774,7 @@ fun SettingsScreen() {
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         modifier = Modifier.weight(1f)
                     ) {
-                        Icon(Icons.Default.FilterList, contentDescription = null, tint = CineGold)
+                        Icon(Icons.Default.FilterList, contentDescription = null, tint = CineAccentRed)
                         Text("Source Filtering", color = CineTextPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                     }
                     if (sourceFilterConfig.excludedTags.isNotEmpty() ||
@@ -577,8 +846,8 @@ fun SettingsScreen() {
                         checked = sourceFilterConfig.autoPlayFirstSource,
                         onCheckedChange = { enabled -> sourceFilterStore.setAutoPlayFirstSource(enabled) },
                         colors = SwitchDefaults.colors(
-                            checkedThumbColor = CineObsidian,
-                            checkedTrackColor = CineGold
+                            checkedThumbColor = Color.White,
+                            checkedTrackColor = CineAccentRed
                         )
                     )
                 }
@@ -624,7 +893,7 @@ fun SettingsScreen() {
                     if (sourceFilterConfig.excludedTags.isNotEmpty()) {
                         Text(
                             text = "Clear (${sourceFilterConfig.excludedTags.size})",
-                            color = CineGold,
+                            color = CineAccentRed,
                             fontSize = 13.sp,
                             fontWeight = FontWeight.SemiBold,
                             modifier = Modifier
@@ -681,7 +950,7 @@ fun SettingsScreen() {
                     if (sourceFilterConfig.preferredLanguages.isNotEmpty()) {
                         Text(
                             text = "Clear",
-                            color = CineGold,
+                            color = CineAccentRed,
                             fontSize = 13.sp,
                             fontWeight = FontWeight.SemiBold,
                             modifier = Modifier
@@ -741,6 +1010,9 @@ fun SettingsScreen() {
             }
         }
 
+        }
+
+        if (activeCategory == SettingsCategory.ADDONS_API) {
         // TMDB API Key Card
         item {
             Column(
@@ -753,7 +1025,7 @@ fun SettingsScreen() {
                     .padding(cardPad)
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Icon(Icons.Default.Key, contentDescription = null, tint = CineGold)
+                    Icon(Icons.Default.Key, contentDescription = null, tint = CineAccentRed)
                     Text("TMDB API Key (Native OkHttp)", color = CineTextPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                 }
 
@@ -785,15 +1057,16 @@ fun SettingsScreen() {
                             unfocusedContainerColor = CineSurface,
                             focusedTextColor = CineTextPrimary,
                             unfocusedTextColor = CineTextPrimary,
-                            focusedBorderColor = CineGold,
-                            unfocusedBorderColor = CineBorder
+                            focusedBorderColor = Color.White,
+                            unfocusedBorderColor = CineBorder,
+                            cursorColor = CineAccentRed
                         ),
                         modifier = Modifier
                             .weight(1f)
                             .tvFocusHighlight(
                                 isFocused = keyFieldFocused,
                                 shape = fieldShape,
-                                glowColor = CineGold,
+                                glowColor = Color.White,
                                 focusedScale = 1.015f,
                                 focusedElevation = 14.dp,
                                 restingElevation = 0.dp,
@@ -875,7 +1148,7 @@ fun SettingsScreen() {
                     }
 
                     if (isTesting) {
-                        CircularProgressIndicator(color = CineGold, modifier = Modifier.size(22.dp))
+                        CircularProgressIndicator(color = CineAccentRed, modifier = Modifier.size(22.dp))
                     }
                 }
 
@@ -918,7 +1191,7 @@ fun SettingsScreen() {
                     .padding(cardPad)
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Icon(Icons.Default.Extension, contentDescription = null, tint = CineGold)
+                    Icon(Icons.Default.Extension, contentDescription = null, tint = CineAccentRed)
                     Text("Stremio Stream Addons", color = CineTextPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                 }
 
@@ -948,15 +1221,16 @@ fun SettingsScreen() {
                             unfocusedContainerColor = CineSurface,
                             focusedTextColor = CineTextPrimary,
                             unfocusedTextColor = CineTextPrimary,
-                            focusedBorderColor = CineGold,
-                            unfocusedBorderColor = CineBorder
+                            focusedBorderColor = Color.White,
+                            unfocusedBorderColor = CineBorder,
+                            cursorColor = CineAccentRed
                         ),
                         modifier = Modifier
                             .weight(1f)
                             .tvFocusHighlight(
                                 isFocused = addonFieldFocused,
                                 shape = addonFieldShape,
-                                glowColor = CineGold,
+                                glowColor = Color.White,
                                 focusedScale = 1.015f,
                                 focusedElevation = 14.dp,
                                 restingElevation = 0.dp,
@@ -1096,14 +1370,14 @@ fun SettingsScreen() {
                             checked = addon.enabled,
                             onCheckedChange = { store.toggleAddon(addon.installKey) },
                             colors = SwitchDefaults.colors(
-                                checkedThumbColor = CineObsidian,
-                                checkedTrackColor = CineGold
+                                checkedThumbColor = Color.White,
+                                checkedTrackColor = CineAccentRed
                             ),
                             modifier = Modifier
                                 .tvFocusHighlight(
                                     isFocused = switchFocused,
                                     shape = RoundedCornerShape(50),
-                                    glowColor = CineGold,
+                                    glowColor = Color.White,
                                     focusedScale = 1.05f,
                                     focusedElevation = 12.dp,
                                     restingElevation = 0.dp,
@@ -1135,7 +1409,7 @@ fun SettingsScreen() {
                     .padding(cardPad)
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Icon(Icons.Default.QrCode2, contentDescription = null, tint = CineGold)
+                    Icon(Icons.Default.QrCode2, contentDescription = null, tint = CineAccentRed)
                     Text("Phone / Browser Companion Setup", color = CineTextPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                 }
 
@@ -1174,7 +1448,7 @@ fun SettingsScreen() {
                 // Status & Connection Hint Banner
                 val statusDotColor = when {
                     companionState.isRunning -> Color(0xFF4CAF50)
-                    companionState.isStarting -> CineGold
+                    companionState.isStarting -> CineAccentRed
                     companionState.errorMessage != null -> Color(0xFFCF6679)
                     else -> Color(0xFF757575)
                 }
@@ -1266,6 +1540,9 @@ fun SettingsScreen() {
             }
         }
 
+        }
+
+        if (activeCategory == SettingsCategory.ABOUT) {
         // Native Video Engine Specs Card
         item {
             Column(
@@ -1278,7 +1555,7 @@ fun SettingsScreen() {
                     .padding(cardPad)
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Icon(Icons.Default.Tv, contentDescription = null, tint = CineGold)
+                    Icon(Icons.Default.Tv, contentDescription = null, tint = CineAccentRed)
                     Text("Native Video Engine (Media3 ExoPlayer)", color = CineTextPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                 }
 
@@ -1303,7 +1580,7 @@ fun SettingsScreen() {
                     .padding(cardPad)
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Icon(Icons.Default.Info, contentDescription = null, tint = CineGold)
+                    Icon(Icons.Default.Info, contentDescription = null, tint = CineAccentRed)
                     Text("Open source licences", color = CineTextPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                 }
                 Text(
@@ -1319,9 +1596,134 @@ fun SettingsScreen() {
             }
         }
         }
+                }
+            }
+        }
 
         if (showLicencesDialog) {
             OpenSourceLicencesDialog(onDismiss = { showLicencesDialog = false })
+        }
+    }
+}
+
+private enum class SettingsCategory(
+    val title: String,
+    val description: String,
+    val icon: ImageVector
+) {
+    APPEARANCE(
+        title = "Appearance & Layout",
+        description = "Choose Mobile Touch or Android TV mode, startup prompt, and trailer previews.",
+        icon = Icons.Default.Tv
+    ),
+    PLAYBACK(
+        title = "Playback & Audio",
+        description = "Configure audio decoder priority and HDMI passthrough.",
+        icon = Icons.Default.Audiotrack
+    ),
+    SOURCES(
+        title = "Sources & Filtering",
+        description = "Exclude DV/HDR/resolutions, prioritize languages, sort by size, and toggle auto-play.",
+        icon = Icons.Default.FilterList
+    ),
+    ADDONS_API(
+        title = "Addons & API",
+        description = "Manage your TMDB key, Stremio stream addons, and phone QR setup.",
+        icon = Icons.Default.Extension
+    ),
+    ABOUT(
+        title = "About & Engine",
+        description = "View Media3 ExoPlayer capabilities and open-source licences.",
+        icon = Icons.Default.Info
+    )
+}
+
+@Composable
+private fun SettingsCategoryRow(
+    category: SettingsCategory,
+    subtitle: String,
+    isSelected: Boolean,
+    showChevron: Boolean,
+    onClick: () -> Unit
+) {
+    var isFocused by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(10.dp)
+    val bgColor: Color by animateColorAsState(
+        targetValue = when {
+            isSelected -> CineSurface
+            isFocused -> CineCard
+            else -> Color.Transparent
+        },
+        animationSpec = tween<Color>(durationMillis = 150),
+        label = "settingsCatBg"
+    )
+    val borderColor: Color by animateColorAsState(
+        targetValue = when {
+            isFocused -> Color.White
+            isSelected -> Color.White.copy(alpha = 0.22f)
+            else -> if (showChevron) CineBorder else Color.Transparent
+        },
+        animationSpec = tween<Color>(durationMillis = 150),
+        label = "settingsCatBorder"
+    )
+    val borderWidth: Dp by animateDpAsState(
+        targetValue = if (isFocused) 2.dp else 1.dp,
+        animationSpec = tween<Dp>(durationMillis = 150),
+        label = "settingsCatBorderWidth"
+    )
+
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(if (showChevron && !isFocused && !isSelected) CineCard else bgColor)
+            .border(borderWidth, borderColor, shape)
+            .onFocusChanged { isFocused = it.isFocused }
+            .clickable(onClick = onClick)
+            .defaultMinSize(minHeight = if (showChevron) 64.dp else 56.dp)
+            .padding(horizontal = 14.dp, vertical = 12.dp)
+    ) {
+        if (!showChevron) {
+            Box(
+                modifier = Modifier
+                    .width(3.dp)
+                    .height(26.dp)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(if (isSelected) CineAccentRed else Color.Transparent)
+            )
+        }
+        Icon(
+            imageVector = category.icon,
+            contentDescription = null,
+            tint = if (isSelected || isFocused) Color.White else CineTextSecondary,
+            modifier = Modifier.size(21.dp)
+        )
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = category.title,
+                color = if (isSelected || isFocused) Color.White else CineTextPrimary,
+                fontSize = 15.sp,
+                fontWeight = if (isSelected || isFocused) FontWeight.Bold else FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = subtitle,
+                color = CineTextSecondary,
+                fontSize = 12.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        if (showChevron) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                contentDescription = null,
+                tint = CineTextSecondary,
+                modifier = Modifier.size(20.dp)
+            )
         }
     }
 }
@@ -1341,7 +1743,7 @@ private fun CompanionConnectionDetails(
         Text(text = "Open in your phone browser:", color = CineTextSecondary, fontSize = 13.sp)
         Text(
             text = setupUrl,
-            color = CineGold,
+            color = Color.White,
             fontSize = if (isMobile) 17.sp else 22.sp,
             fontWeight = FontWeight.Bold,
             fontFamily = FontFamily.Monospace,
@@ -1360,7 +1762,7 @@ private fun CompanionConnectionDetails(
         Text(text = "SECURITY PIN FOR PHONE", color = CineTextSecondary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
         Text(
             text = pin,
-            color = Color(0xFFFFD54F),
+            color = CineAccentRed,
             fontSize = if (isMobile) 24.sp else 30.sp,
             fontWeight = FontWeight.ExtraBold,
             fontFamily = FontFamily.Monospace,
@@ -1453,6 +1855,11 @@ private val OPEN_SOURCE_LICENCES = listOf(
         name = "AndroidX Media3 (ExoPlayer & decoder_ffmpeg)",
         licence = "Apache License 2.0",
         notice = "Copyright The Android Open Source Project. Licensed under the Apache License, Version 2.0 (https://www.apache.org/licenses/LICENSE-2.0)."
+    ),
+    OpenSourceLicenceEntry(
+        name = "libass / libass-android (ass-media)",
+        licence = "ISC License / Apache License 2.0",
+        notice = "ASS/SSA subtitle rendering powered by libass (ISC License) via io.github.peerless2012:ass-media (Apache License 2.0)."
     ),
     OpenSourceLicenceEntry(
         name = "AndroidX Jetpack, Compose & Compose for TV",
@@ -1548,7 +1955,7 @@ private fun OpenSourceLicencesDialog(onDismiss: () -> Unit) {
                             .background(CineCard)
                             .border(
                                 width = if (focused) 1.5.dp else 1.dp,
-                                color = if (focused) CineGold else CineBorder,
+                                color = if (focused) Color.White else CineBorder,
                                 shape = RoundedCornerShape(12.dp)
                             )
                             .onFocusChanged { focused = it.isFocused }
@@ -1563,7 +1970,7 @@ private fun OpenSourceLicencesDialog(onDismiss: () -> Unit) {
                         )
                         Text(
                             text = entry.licence,
-                            color = CineGold,
+                            color = CineAccentRed,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold
                         )

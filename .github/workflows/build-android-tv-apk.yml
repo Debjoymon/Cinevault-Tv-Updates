@@ -10,7 +10,7 @@ on:
         type: boolean
 
 env:
-  MEDIA3_VERSION: "1.5.1"
+  MEDIA3_VERSION: "1.8.0"
   FFMPEG_BRANCH: "release/6.0"
   NDK_VERSION: "26.1.10909125"
   CMAKE_VERSION: "3.22.1"

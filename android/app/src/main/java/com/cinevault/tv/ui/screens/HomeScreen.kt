@@ -3,10 +3,15 @@
 package com.cinevault.tv.ui.screens
 
 import android.app.Activity
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -24,7 +29,6 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -39,9 +43,17 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.WifiOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
@@ -105,8 +117,10 @@ import coil.request.ImageRequest
 import coil.size.Scale
 import com.cinevault.tv.CineVaultApplication
 import com.cinevault.tv.LocalActiveSharedCardKey
+import com.cinevault.tv.data.LibraryStore
 import com.cinevault.tv.data.TrailerRepository
 import com.cinevault.tv.model.MediaItem
+import com.cinevault.tv.model.MediaType
 import com.cinevault.tv.model.PlaybackProgressItem
 import com.cinevault.tv.model.WatchTarget
 import com.cinevault.tv.player.TrailerPreviewPlayerHolder
@@ -116,7 +130,6 @@ import com.cinevault.tv.ui.components.SHOWCASE_META_HEIGHT
 import com.cinevault.tv.ui.components.SHOWCASE_ROW_SPACING
 import com.cinevault.tv.ui.components.SHOWCASE_ROW_TITLE_HEIGHT
 import com.cinevault.tv.ui.components.SHOWCASE_SPRING
-import com.cinevault.tv.ui.components.ShowcaseMetadataPanel
 import com.cinevault.tv.ui.components.ShowcaseRowTV
 import com.cinevault.tv.ui.components.Top10RankNumber
 import com.cinevault.tv.ui.components.showcaseCardKeyFor
@@ -124,7 +137,6 @@ import com.cinevault.tv.ui.components.showcaseRowOffsetPx
 import com.cinevault.tv.ui.theme.AppLayoutMode
 import com.cinevault.tv.ui.theme.CineAccentRed
 import com.cinevault.tv.ui.theme.CineCard
-import com.cinevault.tv.ui.theme.CineGold
 import com.cinevault.tv.ui.theme.CineObsidian
 import com.cinevault.tv.ui.theme.CineSurface
 import com.cinevault.tv.ui.theme.CineTextPrimary
@@ -137,6 +149,8 @@ import com.cinevault.tv.viewmodel.HomeRow
 import com.cinevault.tv.viewmodel.HomeViewModel
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.ceil
@@ -150,6 +164,8 @@ fun HomeScreen(
     onOpenDetail: (MediaItem) -> Unit,
     onOpenWatch: (WatchTarget) -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenSearch: () -> Unit = {},
+    onOpenMyList: () -> Unit = {},
     onMoveToTopNav: () -> Boolean = { false },
     onHasRowsChanged: (Boolean) -> Unit = {},
     focusContentTrigger: Int = 0,
@@ -267,9 +283,17 @@ fun HomeScreen(
                         category = uiState.category,
                         rows = uiState.rows,
                         progressByKey = uiState.progressByKey,
+                        store = store,
                         trailerRepository = trailerRepository,
                         onSelectCategory = onSelectCategory,
+                        onOpenSearch = onOpenSearch,
+                        onOpenSettings = onOpenSettings,
+                        onOpenMyList = onOpenMyList,
                         onOpenDetail = ::openDetailFromHome,
+                        onPlayFeatured = { item, progress ->
+                            stopHomePreviews()
+                            onOpenWatch(item.toWatchTarget(progress))
+                        },
                         onResumeContinueWatching = ::resumeContinueWatching,
                         onRequestMoreRows = { homeViewModel.requestRemainingRows() },
                         onRequestRemoveContinue = { item ->
@@ -319,12 +343,12 @@ fun HomeScreen(
                     store.removeContinueWatching(item.id)
                     pendingRemoveContinue = null
                 }) {
-                    Text("Remove", color = Color(0xFFCF6679))
+                    Text("Remove", color = CineAccentRed)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { pendingRemoveContinue = null }) {
-                    Text("Cancel", color = CineGold)
+                    Text("Cancel", color = Color.White)
                 }
             }
         )
@@ -792,9 +816,14 @@ private fun MobileHomeContent(
     category: HomeCategory,
     rows: List<HomeRow>,
     progressByKey: Map<String, PlaybackProgressItem>,
+    store: LibraryStore,
     trailerRepository: TrailerRepository,
     onSelectCategory: (HomeCategory) -> Unit,
+    onOpenSearch: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onOpenMyList: () -> Unit,
     onOpenDetail: (MediaItem, String) -> Unit,
+    onPlayFeatured: (MediaItem, PlaybackProgressItem?) -> Unit,
     onResumeContinueWatching: (MediaItem, String) -> Unit,
     onRequestMoreRows: () -> Unit,
     onRequestRemoveContinue: (MediaItem) -> Unit
@@ -812,121 +841,97 @@ private fun MobileHomeContent(
     val featuredRow = rows.firstOrNull { !it.isContinueWatching } ?: rows.firstOrNull()
     val featuredItem = featuredRow?.items?.firstOrNull()
 
-    LazyColumn(
-        state = listState,
-        contentPadding = PaddingValues(top = 12.dp, bottom = 28.dp),
-        verticalArrangement = Arrangement.spacedBy(20.dp),
-        modifier = Modifier.fillMaxSize()
-    ) {
-        item(key = "mobile_header", contentType = "mobile_header") {
-            Column(
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp)
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        text = "CineVault",
-                        color = CineTextPrimary,
-                        fontSize = 22.sp,
-                        fontFamily = FontFamily.Serif,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = "CV",
-                        color = CineGold,
-                        fontSize = 18.sp,
-                        fontFamily = FontFamily.Serif,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    HomeCategory.entries.forEach { cat ->
-                        val selected = category == cat
-                        val pillShape = RoundedCornerShape(50)
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .clip(pillShape)
-                                .background(if (selected) Color(0xFF2B2B33) else Color.Transparent, pillShape)
-                                .border(
-                                    width = 1.dp,
-                                    color = if (selected) Color.White.copy(alpha = 0.25f) else Color.White.copy(alpha = 0.16f),
-                                    shape = pillShape
-                                )
-                                .clickable(
-                                    interactionSource = remember { MutableInteractionSource() },
-                                    indication = null,
-                                    role = Role.Tab,
-                                    onClick = { onSelectCategory(cat) }
-                                )
-                                .padding(horizontal = 16.dp, vertical = 7.dp)
-                        ) {
-                            Text(
-                                text = cat.label,
-                                color = if (selected) Color.White else Color.White.copy(alpha = 0.72f),
-                                fontSize = 13.sp,
-                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
-                            )
+    val isScrolled by remember {
+        derivedStateOf {
+            listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 70
+        }
+    }
+    val hidePillsOnScroll by remember {
+        derivedStateOf {
+            listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 220
+        }
+    }
+    val topBarBg by animateColorAsState(
+        targetValue = if (isScrolled || featuredItem == null) Color(0xEE080808) else Color.Transparent,
+        animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+        label = "mobileTopBarBg"
+    )
+
+    BoxWithConstraints(modifier = Modifier.fillMaxSize().background(CineObsidian)) {
+        val heroHeight = (maxHeight * 0.62f).coerceIn(430.dp, 560.dp)
+
+        LazyColumn(
+            state = listState,
+            contentPadding = PaddingValues(top = 0.dp, bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(20.dp),
+            modifier = Modifier.fillMaxSize()
+        ) {
+            if (featuredItem != null && featuredRow != null) {
+                item(key = "mobile_featured_${category.name}_${featuredItem.id}", contentType = "mobile_featured") {
+                    val featuredKey = "mobile_feat_${featuredItem.resolvedMediaType.rawValue}_${featuredItem.id}"
+                    val itemCacheKey = "${featuredItem.resolvedMediaType.rawValue}:${featuredItem.id}"
+                    var meta by remember(itemCacheKey) {
+                        mutableStateOf(trailerRepository.quickFallbackMetadata(featuredItem))
+                    }
+                    LaunchedEffect(itemCacheKey) {
+                        delay(120L)
+                        meta = trailerRepository.resolvePreviewMetadata(featuredItem, allowNetwork = true)
+                    }
+                    val inWatchlist by remember(store, itemCacheKey) {
+                        store.entries.map { it[itemCacheKey]?.isWatchlist == true }.distinctUntilChanged()
+                    }.collectAsState(initial = store.entries.value[itemCacheKey]?.isWatchlist == true)
+                    val savedProgress = progressByKey[itemCacheKey]
+
+                    val artUrl = featuredItem.resolvedPosterPath
+                        ?.takeIf { it.isNotBlank() }
+                        ?.let { "https://image.tmdb.org/t/p/w780$it" }
+                        ?: featuredItem.backdropURL
+                        ?: meta.backdropUrl
+                    val artRequest = remember(artUrl) {
+                        artUrl?.let {
+                            ImageRequest.Builder(context)
+                                .data(it)
+                                .size(780, 1170)
+                                .scale(Scale.FILL)
+                                .crossfade(true)
+                                .memoryCachePolicy(CachePolicy.ENABLED)
+                                .diskCachePolicy(CachePolicy.ENABLED)
+                                .build()
                         }
                     }
-                }
-            }
-        }
+                    val logoRequest = remember(meta.logoUrl) {
+                        meta.logoUrl?.let {
+                            ImageRequest.Builder(context)
+                                .data(it)
+                                .size(520, 160)
+                                .scale(Scale.FIT)
+                                .crossfade(true)
+                                .memoryCachePolicy(CachePolicy.ENABLED)
+                                .diskCachePolicy(CachePolicy.ENABLED)
+                                .build()
+                        }
+                    }
 
-        if (featuredItem != null && featuredRow != null) {
-            item(key = "mobile_featured_${category.name}_${featuredItem.id}", contentType = "mobile_featured") {
-                val featuredKey = "mobile_feat_${featuredItem.resolvedMediaType.rawValue}_${featuredItem.id}"
-                val itemCacheKey = "${featuredItem.resolvedMediaType.rawValue}:${featuredItem.id}"
-                var meta by remember(itemCacheKey) {
-                    mutableStateOf(trailerRepository.quickFallbackMetadata(featuredItem))
-                }
-                LaunchedEffect(itemCacheKey) {
-                    delay(120L)
-                    meta = trailerRepository.resolvePreviewMetadata(featuredItem, allowNetwork = true)
-                }
-                val artUrl = featuredItem.cardBackdropURL
-                    ?: meta.backdropUrl?.replace("/t/p/w1280/", "/t/p/w780/")
-                    ?: featuredItem.cardPosterURL
-                val artRequest = remember(artUrl) {
-                    artUrl?.let {
-                        ImageRequest.Builder(context)
-                            .data(it)
-                            .size(780, 439)
-                            .scale(Scale.FILL)
-                            .crossfade(true)
-                            .memoryCachePolicy(CachePolicy.ENABLED)
-                            .diskCachePolicy(CachePolicy.ENABLED)
-                            .build()
+                    val heroTags = remember(meta, featuredItem) {
+                        buildList {
+                            meta.genres.take(3).forEach { if (it.isNotBlank()) add(it) }
+                            if (isEmpty() && featuredItem.year.isNotEmpty()) add(featuredItem.year)
+                            meta.certification?.takeIf { it.isNotBlank() }?.let { cert ->
+                                if (size < 3) add(cert)
+                            }
+                        }
                     }
-                }
-                val logoRequest = remember(meta.logoUrl) {
-                    meta.logoUrl?.let {
-                        ImageRequest.Builder(context)
-                            .data(it)
-                            .size(440, 140)
-                            .scale(Scale.FIT)
-                            .crossfade(true)
-                            .memoryCachePolicy(CachePolicy.ENABLED)
-                            .diskCachePolicy(CachePolicy.ENABLED)
-                            .build()
-                    }
-                }
-                Column(modifier = Modifier.fillMaxWidth()) {
+
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp)
-                            .aspectRatio(16f / 9f)
-                            .clip(RoundedCornerShape(10.dp))
+                            .height(heroHeight)
                             .background(CineCard)
-                            .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(10.dp))
-                            .clickable(onClick = { onOpenDetail(featuredItem, featuredKey) })
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                onClick = { onOpenDetail(featuredItem, featuredKey) }
+                            )
                     ) {
                         if (artRequest != null) {
                             Image(
@@ -939,6 +944,25 @@ private fun MobileHomeContent(
                         } else {
                             PosterFallbackBox(title = featuredItem.displayTitle)
                         }
+
+                        // Top scrim so status bar & translucent navigation pills remain crisp
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(160.dp)
+                                .align(Alignment.TopCenter)
+                                .background(
+                                    Brush.verticalGradient(
+                                        colorStops = arrayOf(
+                                            0.0f to Color.Black.copy(alpha = 0.72f),
+                                            0.58f to Color.Black.copy(alpha = 0.34f),
+                                            1.0f to Color.Transparent
+                                        )
+                                    )
+                                )
+                        )
+
+                        // Bottom full-bleed fade melting seamlessly into CineObsidian
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
@@ -946,52 +970,167 @@ private fun MobileHomeContent(
                                     Brush.verticalGradient(
                                         colorStops = arrayOf(
                                             0.0f to Color.Transparent,
-                                            0.50f to Color.Transparent,
-                                            1.0f to Color.Black.copy(alpha = 0.86f)
+                                            0.40f to Color.Transparent,
+                                            0.68f to Color.Black.copy(alpha = 0.62f),
+                                            0.86f to Color.Black.copy(alpha = 0.90f),
+                                            1.0f to CineObsidian
                                         )
                                     )
                                 )
                         )
-                        Box(
-                            contentAlignment = Alignment.BottomStart,
+
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
                             modifier = Modifier
-                                .align(Alignment.BottomStart)
-                                .padding(14.dp)
-                                .widthIn(max = 200.dp)
-                                .heightIn(max = 56.dp)
+                                .align(Alignment.BottomCenter)
+                                .fillMaxWidth()
+                                .padding(horizontal = 20.dp, vertical = 14.dp)
                         ) {
-                            val logoPainter = logoRequest?.let { rememberAsyncImagePainter(model = it) }
-                            if (logoPainter != null && logoPainter.state is AsyncImagePainter.State.Success) {
-                                Image(
-                                    painter = logoPainter,
-                                    contentDescription = featuredItem.displayTitle,
-                                    contentScale = ContentScale.Fit,
-                                    alignment = Alignment.BottomStart,
-                                    modifier = Modifier.widthIn(max = 196.dp).heightIn(max = 54.dp)
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .width(3.5.dp)
+                                        .height(13.dp)
+                                        .clip(RoundedCornerShape(1.dp))
+                                        .background(CineAccentRed)
                                 )
-                            } else {
                                 Text(
-                                    text = featuredItem.displayTitle,
-                                    color = Color.White,
-                                    fontSize = 20.sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    maxLines = 2,
+                                    text = if (featuredItem.resolvedMediaType == MediaType.TV) "SERIES" else "FILM",
+                                    color = Color.White.copy(alpha = 0.86f),
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    letterSpacing = 2.4.sp,
+                                    maxLines = 1
+                                )
+                            }
+
+                            Box(
+                                contentAlignment = Alignment.BottomCenter,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 38.dp, max = 72.dp)
+                            ) {
+                                val logoPainter = logoRequest?.let { rememberAsyncImagePainter(model = it) }
+                                if (logoPainter != null && logoPainter.state is AsyncImagePainter.State.Success) {
+                                    Image(
+                                        painter = logoPainter,
+                                        contentDescription = featuredItem.displayTitle,
+                                        contentScale = ContentScale.Fit,
+                                        alignment = Alignment.BottomCenter,
+                                        modifier = Modifier
+                                            .widthIn(max = 260.dp)
+                                            .heightIn(max = 70.dp)
+                                    )
+                                } else {
+                                    Text(
+                                        text = featuredItem.displayTitle,
+                                        color = Color.White,
+                                        fontSize = 26.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        textAlign = TextAlign.Center,
+                                        lineHeight = 30.sp,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+
+                            if (heroTags.isNotEmpty()) {
+                                Text(
+                                    text = heroTags.joinToString("  •  "),
+                                    color = Color.White.copy(alpha = 0.88f),
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    textAlign = TextAlign.Center,
+                                    maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
+
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 4.dp)
+                            ) {
+                                val btnShape = RoundedCornerShape(4.dp)
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(42.dp)
+                                        .clip(btnShape)
+                                        .background(Color.White)
+                                        .clickable(
+                                            role = Role.Button,
+                                            onClick = { onPlayFeatured(featuredItem, savedProgress) }
+                                        )
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.PlayArrow,
+                                            contentDescription = null,
+                                            tint = Color.Black,
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                        Text(
+                                            text = if (savedProgress != null) "Resume" else "Play",
+                                            color = Color.Black,
+                                            fontSize = 15.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(42.dp)
+                                        .clip(btnShape)
+                                        .background(Color(0xFF282828).copy(alpha = 0.88f))
+                                        .border(1.dp, Color.White.copy(alpha = 0.16f), btnShape)
+                                        .clickable(
+                                            role = Role.Button,
+                                            onClick = { store.toggleWatchlist(featuredItem) }
+                                        )
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = if (inWatchlist) Icons.Default.Check else Icons.Default.Add,
+                                            contentDescription = null,
+                                            tint = Color.White,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                        Text(
+                                            text = "My List",
+                                            color = Color.White,
+                                            fontSize = 15.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
-                    ShowcaseMetadataPanel(
-                        item = featuredItem,
-                        metadata = meta,
-                        progressItem = null,
-                        isContinueWatching = false,
-                        horizontalPadding = 16.dp,
-                        maxWidth = 520.dp
-                    )
+                }
+            } else {
+                item(key = "mobile_top_spacer") {
+                    Spacer(modifier = Modifier.statusBarsPadding().height(96.dp))
                 }
             }
-        }
 
         items(items = rows, key = { it.id }, contentType = { "mobile_row" }) { row ->
             Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
@@ -1136,6 +1275,190 @@ private fun MobileHomeContent(
                 }
             }
         }
+        }
+
+        // Floating sticky translucent Netflix header + category pills
+        Column(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .background(topBarBg)
+                .statusBarsPadding()
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 10.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = if (category != HomeCategory.HOME) {
+                        Modifier.clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = { onSelectCategory(HomeCategory.HOME) }
+                        )
+                    } else {
+                        Modifier
+                    }
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .width(4.dp)
+                            .height(20.dp)
+                            .clip(RoundedCornerShape(1.5.dp))
+                            .background(CineAccentRed)
+                    )
+                    Text(
+                        text = if (category == HomeCategory.HOME) "CINEVAULT" else category.label,
+                        color = Color.White,
+                        fontSize = if (category == HomeCategory.HOME) 17.sp else 20.sp,
+                        fontFamily = FontFamily.SansSerif,
+                        fontWeight = FontWeight.Black,
+                        letterSpacing = if (category == HomeCategory.HOME) 1.6.sp else (-0.2).sp,
+                        maxLines = 1
+                    )
+                }
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .clickable(role = Role.Button, onClick = onOpenSearch)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Search,
+                            contentDescription = "Search",
+                            tint = Color.White,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .clickable(role = Role.Button, onClick = onOpenSettings)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Settings,
+                            contentDescription = "Settings",
+                            tint = Color.White,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+            }
+
+            AnimatedVisibility(
+                visible = !hidePillsOnScroll,
+                enter = fadeIn(tween(180)) + expandVertically(tween(200, easing = FastOutSlowInEasing)),
+                exit = fadeOut(tween(140)) + shrinkVertically(tween(180, easing = FastOutSlowInEasing))
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 16.dp, end = 16.dp, bottom = 10.dp)
+                ) {
+                    if (category != HomeCategory.HOME) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(32.dp)
+                                .clip(CircleShape)
+                                .background(Color.Black.copy(alpha = 0.34f))
+                                .border(1.dp, Color.White.copy(alpha = 0.45f), CircleShape)
+                                .clickable(
+                                    role = Role.Button,
+                                    onClick = { onSelectCategory(HomeCategory.HOME) }
+                                )
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = "Reset category",
+                                tint = Color.White,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+
+                    if (category == HomeCategory.HOME || category == HomeCategory.SHOWS) {
+                        NetflixCategoryPill(
+                            label = HomeCategory.SHOWS.label,
+                            selected = category == HomeCategory.SHOWS,
+                            onClick = {
+                                onSelectCategory(
+                                    if (category == HomeCategory.SHOWS) HomeCategory.HOME else HomeCategory.SHOWS
+                                )
+                            }
+                        )
+                    }
+
+                    if (category == HomeCategory.HOME || category == HomeCategory.MOVIES) {
+                        NetflixCategoryPill(
+                            label = HomeCategory.MOVIES.label,
+                            selected = category == HomeCategory.MOVIES,
+                            onClick = {
+                                onSelectCategory(
+                                    if (category == HomeCategory.MOVIES) HomeCategory.HOME else HomeCategory.MOVIES
+                                )
+                            }
+                        )
+                    }
+
+                    NetflixCategoryPill(
+                        label = "My List",
+                        selected = false,
+                        onClick = onOpenMyList
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NetflixCategoryPill(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    val pillShape = RoundedCornerShape(50)
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .clip(pillShape)
+            .background(if (selected) Color.White else Color.Black.copy(alpha = 0.30f), pillShape)
+            .border(
+                width = 1.dp,
+                color = if (selected) Color.White else Color.White.copy(alpha = 0.42f),
+                shape = pillShape
+            )
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                role = Role.Tab,
+                onClick = onClick
+            )
+            .padding(horizontal = 14.dp, vertical = 6.dp)
+    ) {
+        Text(
+            text = label,
+            color = if (selected) Color.Black else Color.White,
+            fontSize = 13.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            maxLines = 1
+        )
     }
 }
 
@@ -1240,7 +1563,7 @@ private fun HomeErrorTV(
             Icon(
                 imageVector = if (isKeyMissing) Icons.Default.Key else Icons.Default.WifiOff,
                 contentDescription = null,
-                tint = CineGold,
+                tint = CineAccentRed,
                 modifier = Modifier.size(56.dp)
             )
             Text(

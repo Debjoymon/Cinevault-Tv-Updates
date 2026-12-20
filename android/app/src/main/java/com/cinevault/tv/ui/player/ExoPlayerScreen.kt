@@ -12,7 +12,9 @@ import androidx.activity.compose.BackHandler
 import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -28,6 +30,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -133,6 +136,7 @@ import com.cinevault.tv.CineVaultApplication
 import com.cinevault.tv.model.EpisodeItem
 import com.cinevault.tv.model.ParsedStream
 import com.cinevault.tv.model.SubtitleTrackItem
+import com.cinevault.tv.player.AssMediaBridge
 import com.cinevault.tv.player.AudioDecoderMode
 import com.cinevault.tv.player.AudioPlaybackError
 import com.cinevault.tv.player.CineVaultExoEngine
@@ -149,12 +153,13 @@ import com.cinevault.tv.ui.theme.AppLayoutMode
 import com.cinevault.tv.ui.theme.CineAccentRed
 import com.cinevault.tv.ui.theme.CineBorder
 import com.cinevault.tv.ui.theme.CineCard
-import com.cinevault.tv.ui.theme.CineGold
 import com.cinevault.tv.ui.theme.CineObsidian
 import com.cinevault.tv.ui.theme.CineSurface
 import com.cinevault.tv.ui.theme.CineTextPrimary
 import com.cinevault.tv.ui.theme.CineTextSecondary
 import com.cinevault.tv.ui.theme.LocalAppLayoutMode
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -182,13 +187,18 @@ fun ExoPlayerScreen(
     onSelectEpisode: ((EpisodeItem) -> Unit)? = null,
     availableSources: List<ParsedStream> = emptyList(),
     isLoadingSources: Boolean = false,
-    onSelectSource: ((ParsedStream, Double) -> Unit)? = null
+    onSelectSource: ((ParsedStream, Double) -> Unit)? = null,
+    nextEpisodeStillUrl: String? = null,
+    nextEpisodeOverview: String? = null
 ) {
     val context = LocalContext.current
     val downloadManager = remember { CineVaultApplication.instance.downloadManager }
     val audioSettings = remember { CineVaultApplication.instance.audioSettingsStore }
+    val subtitleSettings = remember { CineVaultApplication.instance.subtitleSettingsStore }
     val audioDecoderMode by audioSettings.decoderMode.collectAsState()
     val audioPassthroughEnabled by audioSettings.passthroughEnabled.collectAsState()
+    val libassEnabled by subtitleSettings.libassEnabled.collectAsState()
+    val libassRenderMode by subtitleSettings.renderMode.collectAsState()
 
     var reloadSeed by remember(streamUrl, subtitle) { mutableIntStateOf(0) }
     var pendingStartPosMs by remember(streamUrl, subtitle) { mutableStateOf<Long?>(null) }
@@ -211,6 +221,8 @@ fun ExoPlayerScreen(
             onError = { errMsg -> onCloseWithError(errMsg) },
             audioDecoderMode = audioSettings.decoderMode.value,
             audioPassthroughEnabled = audioSettings.passthroughEnabled.value,
+            libassEnabled = libassEnabled,
+            libassRenderMode = libassRenderMode,
             initialStartPositionMs = pendingStartPosMs,
             initialPlayWhenReady = pendingPlayWhenReady,
             initialPlaybackSpeed = pendingPlaybackSpeed,
@@ -313,11 +325,20 @@ fun ExoPlayerScreen(
     val playbackSpeed by engine.playbackSpeed.collectAsState()
     val hasSelectedSubtitle by engine.hasSelectedSubtitle.collectAsState()
     val skipFlash by engine.skipFlashDirection.collectAsState()
+    val skipFlashSeconds by engine.skipFlashSeconds.collectAsState()
     val statusBanner by engine.statusBannerText.collectAsState()
     val shouldShowSkipIntro by engine.shouldShowSkipIntro.collectAsState()
     val nextEpCountdown by engine.nextEpisodeCountdown.collectAsState()
+    val nextEpCountdownTotal by engine.nextEpisodeCountdownTotal.collectAsState()
     val nextEpCancelled by engine.nextEpisodeCancelled.collectAsState()
     val audioPlaybackError by engine.audioPlaybackError.collectAsState()
+    val showUpNextCard = nextEpCountdown != null &&
+        nextEpisodeLabel != null &&
+        !nextEpCancelled &&
+        !showEpisodePicker &&
+        !showTrackPicker &&
+        !showSourcePicker &&
+        audioPlaybackError == null
 
     LaunchedEffect(engine) {
         if (reloadSeed > 0) {
@@ -335,8 +356,9 @@ fun ExoPlayerScreen(
         }
     }
 
-    LaunchedEffect(nextEpCountdown != null, nextEpCancelled, showControls, showTrackPicker, showEpisodePicker, showSourcePicker, audioPlaybackError != null) {
-        if (nextEpCountdown != null && nextEpisodeLabel != null && !nextEpCancelled && !showControls && !showTrackPicker && !showEpisodePicker && !showSourcePicker && audioPlaybackError == null) {
+    LaunchedEffect(showUpNextCard, showControls) {
+        if (showUpNextCard && !showControls) {
+            withFrameNanos { }
             runCatching { upNextPlayFocusRequester.requestFocus() }
         }
     }
@@ -485,6 +507,7 @@ fun ExoPlayerScreen(
             .focusRequester(rootFocusRequester)
             .focusable()
     ) {
+        var mountedAssHandler by remember { mutableStateOf<Any?>(null) }
         // Native Media3 ExoPlayer Surface
         AndroidView(
             factory = { ctx ->
@@ -515,6 +538,34 @@ fun ExoPlayerScreen(
             update = { view ->
                 if (view.player !== engine.exoPlayer) {
                     view.player = engine.exoPlayer
+                }
+                val currentOverlayTag = "cinevault_libass_overlay"
+                if (mountedAssHandler !== engine.assHandler) {
+                    view.overlayFrameLayout?.let { overlay ->
+                        for (i in overlay.childCount - 1 downTo 0) {
+                            if (overlay.getChildAt(i).tag == currentOverlayTag) {
+                                overlay.removeViewAt(i)
+                            }
+                        }
+                        if (engine.usesLibassOverlay) {
+                            engine.assHandler?.let { handler ->
+                                val assView = AssMediaBridge.createSubtitleView(view.context, handler)
+                                if (assView != null) {
+                                    assView.tag = currentOverlayTag
+                                    assView.isClickable = false
+                                    assView.isFocusable = false
+                                    overlay.addView(
+                                        assView,
+                                        ViewGroup.LayoutParams(
+                                            ViewGroup.LayoutParams.MATCH_PARENT,
+                                            ViewGroup.LayoutParams.MATCH_PARENT
+                                        )
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    mountedAssHandler = engine.assHandler
                 }
                 view.resizeMode = if (isZoomedFill) {
                     AspectRatioFrameLayout.RESIZE_MODE_ZOOM
@@ -587,7 +638,7 @@ fun ExoPlayerScreen(
         // Buffering Indicator when HUD is hidden
         if (isBuffering && !showControls) {
             CircularProgressIndicator(
-                color = CineGold,
+                color = CineAccentRed,
                 strokeWidth = 4.dp,
                 modifier = Modifier
                     .size(56.dp)
@@ -595,7 +646,7 @@ fun ExoPlayerScreen(
             )
         }
 
-        // Skip Flash HUD (-10s / +10s)
+        // Skip Flash HUD (cumulative -10s / +10s)
         AnimatedVisibility(
             visible = skipFlash != 0,
             enter = fadeIn(),
@@ -604,6 +655,7 @@ fun ExoPlayerScreen(
         ) {
             Box(modifier = Modifier.fillMaxSize()) {
                 if (skipFlash < 0) {
+                    val rewindLabel = if (skipFlashSeconds < 0) "${skipFlashSeconds}s" else "-10s"
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         modifier = Modifier
@@ -611,13 +663,14 @@ fun ExoPlayerScreen(
                             .padding(start = 72.dp)
                             .clip(CircleShape)
                             .background(CineObsidian.copy(alpha = 0.8f))
-                            .border(1.dp, CineGold.copy(alpha = 0.45f), CircleShape)
+                            .border(1.dp, Color.White.copy(alpha = 0.45f), CircleShape)
                             .padding(24.dp)
                     ) {
-                        Icon(Icons.Default.FastRewind, contentDescription = null, tint = CineGold, modifier = Modifier.size(36.dp))
-                        Text("-10s", color = CineTextPrimary, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                        Icon(Icons.Default.FastRewind, contentDescription = null, tint = CineAccentRed, modifier = Modifier.size(36.dp))
+                        Text(rewindLabel, color = CineTextPrimary, fontWeight = FontWeight.Bold, fontSize = 14.sp)
                     }
                 } else if (skipFlash > 0) {
+                    val forwardLabel = if (skipFlashSeconds > 0) "+${skipFlashSeconds}s" else "+10s"
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         modifier = Modifier
@@ -625,11 +678,11 @@ fun ExoPlayerScreen(
                             .padding(end = 72.dp)
                             .clip(CircleShape)
                             .background(CineObsidian.copy(alpha = 0.8f))
-                            .border(1.dp, CineGold.copy(alpha = 0.45f), CircleShape)
+                            .border(1.dp, Color.White.copy(alpha = 0.45f), CircleShape)
                             .padding(24.dp)
                     ) {
-                        Icon(Icons.Default.FastForward, contentDescription = null, tint = CineGold, modifier = Modifier.size(36.dp))
-                        Text("+10s", color = CineTextPrimary, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                        Icon(Icons.Default.FastForward, contentDescription = null, tint = CineAccentRed, modifier = Modifier.size(36.dp))
+                        Text(forwardLabel, color = CineTextPrimary, fontWeight = FontWeight.Bold, fontSize = 14.sp)
                     }
                 }
             }
@@ -653,7 +706,7 @@ fun ExoPlayerScreen(
                     modifier = Modifier
                         .clip(RoundedCornerShape(50))
                         .background(CineObsidian.copy(alpha = 0.86f))
-                        .border(1.dp, CineGold.copy(alpha = 0.5f), RoundedCornerShape(50))
+                        .border(1.dp, Color.White.copy(alpha = 0.45f), RoundedCornerShape(50))
                         .padding(horizontal = 20.dp, vertical = 10.dp)
                 )
             }
@@ -852,6 +905,7 @@ fun ExoPlayerScreen(
                         currentTime = currentTime,
                         duration = duration,
                         isPlaying = isPlaying,
+                        playbackSpeed = playbackSpeed,
                         isCompact = isCompact,
                         onSeekDelta = { delta -> engine.skipBy(delta, showFlash = false) },
                         onSeekToSeconds = { sec -> engine.seekToSeconds(sec, revealControls = true) },
@@ -930,18 +984,23 @@ fun ExoPlayerScreen(
             }
         }
 
-        // Skip Intro & Up Next Floating Action Prompts
+        // Skip Intro & Up Next Credits Floating Action Prompts
         Column(
             horizontalAlignment = Alignment.End,
             verticalArrangement = Arrangement.spacedBy(12.dp),
             modifier = Modifier
                 .align(Alignment.BottomEnd)
+                .then(if (isMobile) Modifier.navigationBarsPadding().displayCutoutPadding() else Modifier)
                 .padding(
                     end = if (isMobile) 16.dp else 42.dp,
-                    bottom = if (showControls) (if (isMobile) 136.dp else 118.dp) else 32.dp
+                    bottom = if (showControls) (if (isMobile) 144.dp else 124.dp) else 28.dp
                 )
         ) {
-            if (shouldShowSkipIntro) {
+            AnimatedVisibility(
+                visible = shouldShowSkipIntro,
+                enter = fadeIn(tween(220)),
+                exit = fadeOut(tween(180))
+            ) {
                 CineTVButton(
                     text = "Skip Intro",
                     icon = Icons.Default.SkipNext,
@@ -950,10 +1009,18 @@ fun ExoPlayerScreen(
                 )
             }
 
-            if (nextEpCountdown != null && nextEpisodeLabel != null && !nextEpCancelled && !showEpisodePicker && !showTrackPicker && !showSourcePicker) {
+            AnimatedVisibility(
+                visible = showUpNextCard,
+                enter = fadeIn(tween(260)),
+                exit = fadeOut(tween(180))
+            ) {
                 UpNextTVCard(
-                    label = nextEpisodeLabel,
+                    label = nextEpisodeLabel ?: "",
+                    stillUrl = nextEpisodeStillUrl,
+                    overview = nextEpisodeOverview,
                     countdown = nextEpCountdown ?: 0,
+                    totalCountdown = nextEpCountdownTotal,
+                    isCompact = isMobile,
                     playNowFocusRequester = upNextPlayFocusRequester,
                     onPlayNow = { engine.triggerNextEpisodeNow() },
                     onCancel = {
@@ -980,11 +1047,11 @@ fun ExoPlayerScreen(
                     modifier = Modifier
                         .clip(RoundedCornerShape(14.dp))
                         .background(CineObsidian.copy(alpha = 0.94f))
-                        .border(1.dp, CineGold.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
+                        .border(1.dp, Color.White.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
                         .padding(horizontal = 24.dp, vertical = 16.dp)
                 ) {
                     CircularProgressIndicator(
-                        color = CineGold,
+                        color = CineAccentRed,
                         strokeWidth = 3.dp,
                         modifier = Modifier.size(22.dp)
                     )
@@ -1326,6 +1393,7 @@ private fun TVSeekBarSection(
     currentTime: Double,
     duration: Double,
     isPlaying: Boolean,
+    playbackSpeed: Float,
     isCompact: Boolean,
     onSeekDelta: (Double) -> Unit,
     onSeekToSeconds: (Double) -> Unit,
@@ -1342,6 +1410,15 @@ private fun TVSeekBarSection(
     val activeFraction = if (isDragging) dragFraction else playbackFraction
     val shownTime = if (isDragging && duration > 0.0) dragFraction * duration else currentTime
     val remainingTime = if (duration > 0.0) (duration - shownTime).coerceAtLeast(0.0) else 0.0
+    val endsAtBucket = ((remainingTime / playbackSpeed.coerceAtLeast(0.5f)) / 15.0).toInt()
+    val endsAtLabel = remember(duration > 0.0, endsAtBucket, isDragging) {
+        if (duration <= 0.0) null
+        else {
+            val remainingMs = ((remainingTime / playbackSpeed.coerceAtLeast(0.5f)) * 1000.0).toLong()
+            val fmt = SimpleDateFormat("h:mm a", Locale.getDefault())
+            fmt.format(Date(System.currentTimeMillis() + remainingMs))
+        }
+    }
 
     val barHeight by animateDpAsState(
         targetValue = if (barFocused || isDragging || isHovered) 5.dp else 3.dp,
@@ -1360,6 +1437,16 @@ private fun TVSeekBarSection(
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         modifier = modifier.fillMaxWidth()
     ) {
+        if (duration > 0.0) {
+            Text(
+                text = formatMediaTime(shownTime),
+                color = Color.White.copy(alpha = 0.85f),
+                fontFamily = FontFamily.Monospace,
+                fontWeight = FontWeight.Medium,
+                fontSize = if (isCompact) 11.sp else 13.sp
+            )
+        }
+
         Box(
             contentAlignment = Alignment.CenterStart,
             modifier = Modifier
@@ -1482,56 +1569,257 @@ private fun TVSeekBarSection(
             }
         }
 
-        Text(
-            text = if (duration > 0.0) formatMediaTime(remainingTime) else if (isPlaying) "LIVE" else "--:--",
-            color = if (duration <= 0.0 && isPlaying) CineAccentRed else Color.White,
-            fontFamily = FontFamily.Monospace,
-            fontWeight = FontWeight.Medium,
-            fontSize = if (isCompact) 12.sp else 14.sp
-        )
+        Column(horizontalAlignment = Alignment.End) {
+            Text(
+                text = if (duration > 0.0) "-${formatMediaTime(remainingTime)}" else if (isPlaying) "LIVE" else "--:--",
+                color = if (duration <= 0.0 && isPlaying) CineAccentRed else Color.White,
+                fontFamily = FontFamily.Monospace,
+                fontWeight = FontWeight.Medium,
+                fontSize = if (isCompact) 11.sp else 13.sp
+            )
+            if (endsAtLabel != null && !isCompact) {
+                Text(
+                    text = "Ends $endsAtLabel",
+                    color = Color.White.copy(alpha = 0.62f),
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Normal
+                )
+            }
+        }
     }
 }
 
 @Composable
 private fun UpNextTVCard(
     label: String,
+    stillUrl: String?,
+    overview: String?,
     countdown: Int,
+    totalCountdown: Int,
+    isCompact: Boolean,
     playNowFocusRequester: FocusRequester,
     onPlayNow: () -> Unit,
     onCancel: () -> Unit
 ) {
+    val context = LocalContext.current
+    val safeTotal = totalCountdown.coerceAtLeast(1).toFloat()
+    val rawProgress = ((safeTotal - countdown.coerceAtLeast(0)) / safeTotal).coerceIn(0.04f, 1f)
+    val animatedProgress by animateFloatAsState(
+        targetValue = rawProgress,
+        animationSpec = tween(durationMillis = 850, easing = LinearEasing),
+        label = "upNextProgress"
+    )
+    var isPlayFocused by remember { mutableStateOf(false) }
+    var isCancelFocused by remember { mutableStateOf(false) }
+
     Column(
-        verticalArrangement = Arrangement.spacedBy(10.dp),
         modifier = Modifier
-            .widthIn(max = 320.dp)
-            .clip(RoundedCornerShape(16.dp))
-            .background(CineCard.copy(alpha = 0.94f))
-            .border(1.dp, CineGold.copy(alpha = 0.55f), RoundedCornerShape(16.dp))
+            .widthIn(max = if (isCompact) 316.dp else 432.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(Color(0xF2141416))
+            .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(14.dp))
             .pointerInput(Unit) { detectTapGestures { } }
-            .padding(16.dp)
     ) {
-        Text(
-            text = "Up Next in ${countdown}s",
-            color = CineGold,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.Bold
-        )
-        Text(
-            text = label,
-            color = CineTextPrimary,
-            fontSize = 15.sp,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis
-        )
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            CineTVButton(
-                text = "Play Now",
-                isPrimary = true,
-                onClick = onPlayNow,
-                modifier = Modifier.focusRequester(playNowFocusRequester)
+        // Netflix Red Countdown Sweep Bar along top edge
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(3.dp)
+                .background(Color.White.copy(alpha = 0.16f))
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxHeight()
+                    .fillMaxWidth(animatedProgress)
+                    .background(CineAccentRed)
             )
-            CineTVButton(text = "Cancel", isPrimary = false, onClick = onCancel)
+        }
+
+        Column(
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.padding(if (isCompact) 12.dp else 16.dp)
+        ) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .width(if (isCompact) 96.dp else 138.dp)
+                        .aspectRatio(16f / 9f)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(CineSurface)
+                        .border(0.75.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(8.dp))
+                ) {
+                    if (!stillUrl.isNullOrBlank()) {
+                        val painter = rememberAsyncImagePainter(
+                            model = ImageRequest.Builder(context)
+                                .data(stillUrl)
+                                .crossfade(true)
+                                .diskCachePolicy(CachePolicy.ENABLED)
+                                .scale(Scale.FILL)
+                                .build()
+                        )
+                        Image(
+                            painter = painter,
+                            contentDescription = label,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.verticalGradient(
+                                    colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.58f))
+                                )
+                            )
+                    )
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(if (isCompact) 26.dp else 32.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.68f))
+                            .border(1.dp, Color.White.copy(alpha = 0.7f), CircleShape)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.PlayArrow,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(if (isCompact) 16.dp else 18.dp)
+                        )
+                    }
+                }
+
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "NEXT EPISODE",
+                            color = Color.White.copy(alpha = 0.72f),
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 0.9.sp
+                        )
+                        Text(
+                            text = "in ${countdown}s",
+                            color = Color.White,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(CineAccentRed)
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
+
+                    Text(
+                        text = label,
+                        color = Color.White,
+                        fontSize = if (isCompact) 13.sp else 15.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+
+                    if (!isCompact && !overview.isNullOrBlank()) {
+                        Text(
+                            text = overview,
+                            color = CineTextSecondary,
+                            fontSize = 11.sp,
+                            lineHeight = 15.sp,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                CineInteractiveSurface(
+                    onClick = onPlayNow,
+                    shape = RoundedCornerShape(8.dp),
+                    containerColor = Color.White,
+                    focusedContainerColor = Color.White,
+                    borderWidth = if (isPlayFocused) 2.5.dp else 0.dp,
+                    borderColor = if (isPlayFocused) CineAccentRed else Color.Transparent,
+                    glowColor = CineAccentRed,
+                    focusedScale = 1.04f,
+                    focusedElevation = 12.dp,
+                    restingElevation = 2.dp,
+                    cornerRadius = 8.dp,
+                    pulseGlow = false,
+                    onFocusStateChange = { isPlayFocused = it },
+                    modifier = Modifier
+                        .weight(1f)
+                        .focusRequester(playNowFocusRequester)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = if (isCompact) 9.dp else 11.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.PlayArrow,
+                            contentDescription = null,
+                            tint = CineObsidian,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = "Next Episode",
+                            color = CineObsidian,
+                            fontSize = if (isCompact) 13.sp else 14.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            maxLines = 1
+                        )
+                    }
+                }
+
+                CineInteractiveSurface(
+                    onClick = onCancel,
+                    shape = RoundedCornerShape(8.dp),
+                    containerColor = Color(0xFF28282C),
+                    focusedContainerColor = Color(0xFF3A3A40),
+                    borderWidth = if (isCancelFocused) 2.dp else 1.dp,
+                    borderColor = if (isCancelFocused) Color.White else Color.White.copy(alpha = 0.24f),
+                    glowColor = Color.White,
+                    focusedScale = 1.04f,
+                    focusedElevation = 8.dp,
+                    restingElevation = 0.dp,
+                    cornerRadius = 8.dp,
+                    pulseGlow = false,
+                    onFocusStateChange = { isCancelFocused = it },
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = if (isCompact) 9.dp else 11.dp)
+                    ) {
+                        Text(
+                            text = "Watch Credits",
+                            color = Color.White,
+                            fontSize = if (isCompact) 13.sp else 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
         }
     }
 }
@@ -1605,7 +1893,7 @@ private fun AudioSubtitleSwitcherDialog(
                     Icon(
                         imageVector = Icons.Default.Translate,
                         contentDescription = null,
-                        tint = CineGold,
+                        tint = CineAccentRed,
                         modifier = Modifier.size(22.dp)
                     )
                     Text(
@@ -1718,14 +2006,14 @@ private fun AudioSubtitleSwitcherDialog(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(10.dp))
-                                    .background(CineGold.copy(alpha = 0.12f))
-                                    .border(1.dp, CineGold.copy(alpha = 0.35f), RoundedCornerShape(10.dp))
+                                    .background(CineAccentRed.copy(alpha = 0.14f))
+                                    .border(1.dp, CineAccentRed.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
                                     .padding(horizontal = 12.dp, vertical = 9.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.Info,
                                     contentDescription = null,
-                                    tint = CineGold,
+                                    tint = CineAccentRed,
                                     modifier = Modifier.size(16.dp)
                                 )
                                 Text(
@@ -1852,8 +2140,8 @@ private fun TrackRowItem(
     CineInteractiveSurface(
         onClick = onClick,
         shape = rowShape,
-        containerColor = if (isSelected) CineGold.copy(alpha = 0.14f) else CineCard,
-        focusedContainerColor = if (isSelected) CineGold.copy(alpha = 0.24f) else CineSurface,
+        containerColor = if (isSelected) CineAccentRed.copy(alpha = 0.16f) else CineCard,
+        focusedContainerColor = if (isSelected) CineAccentRed.copy(alpha = 0.26f) else CineSurface,
         borderWidth = borderWidth,
         borderColor = borderColor,
         glowColor = Color.White,
@@ -1875,7 +2163,7 @@ private fun TrackRowItem(
                 Text(
                     text = title,
                     color = when {
-                        isSelected -> CineGold
+                        isSelected -> Color.White
                         !isSupported -> CineTextSecondary
                         else -> CineTextPrimary
                     },
@@ -1898,7 +2186,7 @@ private fun TrackRowItem(
                 Icon(
                     imageVector = Icons.Default.CheckCircle,
                     contentDescription = "Selected",
-                    tint = CineGold,
+                    tint = CineAccentRed,
                     modifier = Modifier.size(20.dp)
                 )
             } else if (!isSupported) {
@@ -1992,7 +2280,7 @@ private fun AudioPlaybackErrorOverlay(
             error.failedTrackLabel?.let { trackLabel ->
                 Text(
                     text = "Track: $trackLabel",
-                    color = CineGold,
+                    color = CineAccentRed,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold
                 )
@@ -2132,7 +2420,7 @@ private fun EpisodesDrawerDialog(
                     Icon(
                         imageVector = Icons.Default.VideoLibrary,
                         contentDescription = null,
-                        tint = CineGold,
+                        tint = CineAccentRed,
                         modifier = Modifier.size(22.dp)
                     )
                     Column {
@@ -2169,7 +2457,7 @@ private fun EpisodesDrawerDialog(
                     selectedSeason = browsingSeason,
                     onSelectSeason = onSelectSeason,
                     isActive = true,
-                    accentColor = CineGold
+                    accentColor = CineAccentRed
                 )
             }
 
@@ -2184,7 +2472,7 @@ private fun EpisodesDrawerDialog(
                             .weight(1f)
                     ) {
                         CircularProgressIndicator(
-                            color = CineGold,
+                            color = CineAccentRed,
                             strokeWidth = 3.dp,
                             modifier = Modifier.size(32.dp)
                         )

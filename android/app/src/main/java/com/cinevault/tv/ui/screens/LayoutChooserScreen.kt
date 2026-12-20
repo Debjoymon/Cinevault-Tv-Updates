@@ -53,9 +53,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.cinevault.tv.ui.components.CineInteractiveSurface
 import com.cinevault.tv.ui.theme.AppLayoutMode
+import com.cinevault.tv.ui.theme.CineAccentRed
 import com.cinevault.tv.ui.theme.CineBorder
 import com.cinevault.tv.ui.theme.CineCard
-import com.cinevault.tv.ui.theme.CineGold
 import com.cinevault.tv.ui.theme.CineObsidian
 import com.cinevault.tv.ui.theme.CineSurface
 import com.cinevault.tv.ui.theme.CineTextPrimary
@@ -87,7 +87,7 @@ fun LayoutChooserScreen(
             .background(CineObsidian)
             .background(
                 Brush.radialGradient(
-                    colors = listOf(CineGold.copy(alpha = 0.14f), CineObsidian)
+                    colors = listOf(CineAccentRed.copy(alpha = 0.16f), CineObsidian)
                 )
             )
             .statusBarsPadding()
@@ -108,10 +108,10 @@ fun LayoutChooserScreen(
                 modifier = Modifier
                     .size(64.dp)
                     .clip(CircleShape)
-                    .background(CineGold.copy(alpha = 0.14f))
-                    .border(1.dp, CineGold.copy(alpha = 0.45f), CircleShape)
+                    .background(CineAccentRed.copy(alpha = 0.16f))
+                    .border(1.dp, CineAccentRed.copy(alpha = 0.55f), CircleShape)
             ) {
-                Icon(Icons.Default.Movie, contentDescription = null, tint = CineGold, modifier = Modifier.size(32.dp))
+                Icon(Icons.Default.Movie, contentDescription = null, tint = CineAccentRed, modifier = Modifier.size(32.dp))
             }
 
             Spacer(modifier = Modifier.height(16.dp))
@@ -213,8 +213,8 @@ fun LayoutChooserScreen(
                     checked = rememberChoice,
                     onCheckedChange = { rememberChoice = it },
                     colors = SwitchDefaults.colors(
-                        checkedThumbColor = CineObsidian,
-                        checkedTrackColor = CineGold
+                        checkedThumbColor = Color.White,
+                        checkedTrackColor = CineAccentRed
                     )
                 )
             }
@@ -235,8 +235,8 @@ private fun LayoutOptionCard(
     val cardShape = RoundedCornerShape(20.dp)
     val borderColor by animateColorAsState(
         targetValue = when {
-            isFocused -> CineGold
-            isRecommended -> CineGold.copy(alpha = 0.45f)
+            isFocused -> Color.White
+            isRecommended -> CineAccentRed.copy(alpha = 0.65f)
             else -> CineBorder
         },
         animationSpec = tween(durationMillis = 180),
@@ -255,7 +255,7 @@ private fun LayoutOptionCard(
         focusedContainerColor = CineSurface,
         borderWidth = borderWidth,
         borderColor = borderColor,
-        glowColor = CineGold,
+        glowColor = Color.White,
         focusedScale = 1.04f,
         focusedElevation = 22.dp,
         cornerRadius = 20.dp,
@@ -276,20 +276,20 @@ private fun LayoutOptionCard(
                     modifier = Modifier
                         .size(48.dp)
                         .clip(RoundedCornerShape(14.dp))
-                        .background(CineGold.copy(alpha = 0.16f))
+                        .background(CineAccentRed.copy(alpha = 0.16f))
                 ) {
-                    Icon(icon, contentDescription = null, tint = CineGold, modifier = Modifier.size(26.dp))
+                    Icon(icon, contentDescription = null, tint = CineAccentRed, modifier = Modifier.size(26.dp))
                 }
 
                 if (isRecommended) {
                     Text(
                         text = "RECOMMENDED",
-                        color = CineObsidian,
+                        color = Color.White,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier
                             .clip(RoundedCornerShape(50))
-                            .background(CineGold)
+                            .background(CineAccentRed)
                             .padding(horizontal = 10.dp, vertical = 4.dp)
                     )
                 }
@@ -297,7 +297,7 @@ private fun LayoutOptionCard(
 
             Text(
                 text = title,
-                color = if (isFocused) CineGold else CineTextPrimary,
+                color = if (isFocused) Color.White else CineTextPrimary,
                 fontSize = 20.sp,
                 fontWeight = FontWeight.Bold
             )

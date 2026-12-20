@@ -43,7 +43,9 @@ data class FetchedManifest(
 )
 
 object AddonService {
-    private const val ADDON_REQUEST_TIMEOUT_MS = 8_000L
+    private const val ADDON_STREAM_TIMEOUT_MS = 30_000L
+    private const val ADDON_SUBTITLE_TIMEOUT_MS = 12_000L
+    private const val USER_AGENT = "CineVaultTV/1.0"
 
     private val LANG_PAIRS = listOf(
         "english" to "English",
@@ -75,9 +77,9 @@ object AddonService {
 
     private val client: OkHttpClient by lazy {
         CineVaultApplication.instance.baseOkHttpClient.newBuilder()
-            .connectTimeout(8, TimeUnit.SECONDS)
-            .readTimeout(8, TimeUnit.SECONDS)
-            .callTimeout(10, TimeUnit.SECONDS)
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(30, TimeUnit.SECONDS)
+            .callTimeout(35, TimeUnit.SECONDS)
             .build()
     }
 
@@ -152,6 +154,7 @@ object AddonService {
         val req = Request.Builder()
             .url(manifestUrl)
             .header("Accept", "application/json")
+            .header("User-Agent", USER_AGENT)
             .build()
 
         executeCancellable(req) { res ->
@@ -193,8 +196,12 @@ object AddonService {
             async(Dispatchers.IO) {
                 val endpoint = "${addon.baseUrl}/stream/$stremioType/$encodedId.json"
                 try {
-                    withTimeoutOrNull(ADDON_REQUEST_TIMEOUT_MS) {
-                        val req = Request.Builder().url(endpoint).header("Accept", "application/json").build()
+                    withTimeoutOrNull(ADDON_STREAM_TIMEOUT_MS) {
+                        val req = Request.Builder()
+                            .url(endpoint)
+                            .header("Accept", "application/json")
+                            .header("User-Agent", USER_AGENT)
+                            .build()
                         executeCancellable(req) { res ->
                             if (!res.isSuccessful) {
                                 return@executeCancellable Triple(index, emptyList<ParsedStream>(), "${addon.manifest.name}: HTTP ${res.code}")
@@ -210,7 +217,12 @@ object AddonService {
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    Triple(index, emptyList<ParsedStream>(), "${addon.manifest.name}: ${e.localizedMessage ?: "Error"}")
+                    val reason = if (e is java.net.SocketTimeoutException || e.cause is java.net.SocketTimeoutException) {
+                        "Timed out"
+                    } else {
+                        e.localizedMessage ?: "Error"
+                    }
+                    Triple(index, emptyList<ParsedStream>(), "${addon.manifest.name}: $reason")
                 }
             }
         }
@@ -219,8 +231,12 @@ object AddonService {
             async(Dispatchers.IO) {
                 val endpoint = "${addon.baseUrl}/subtitles/$stremioType/$encodedId.json"
                 try {
-                    withTimeoutOrNull(ADDON_REQUEST_TIMEOUT_MS) {
-                        val req = Request.Builder().url(endpoint).header("Accept", "application/json").build()
+                    withTimeoutOrNull(ADDON_SUBTITLE_TIMEOUT_MS) {
+                        val req = Request.Builder()
+                            .url(endpoint)
+                            .header("Accept", "application/json")
+                            .header("User-Agent", USER_AGENT)
+                            .build()
                         executeCancellable(req) { res ->
                             if (!res.isSuccessful) return@executeCancellable emptyList<SubtitleTrackItem>()
                             val body = res.body?.string().orEmpty()

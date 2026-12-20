@@ -30,7 +30,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -52,10 +51,14 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material.icons.filled.WifiOff
+import androidx.compose.material.icons.outlined.BookmarkBorder
+import androidx.compose.material.icons.outlined.Explore
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Movie
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Tv
 import androidx.compose.material3.Icon
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -87,8 +90,10 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
@@ -109,11 +114,8 @@ import com.cinevault.tv.ui.screens.WatchScreen
 import com.cinevault.tv.ui.theme.AppLayoutMode
 import com.cinevault.tv.ui.theme.CineAccentRed
 import com.cinevault.tv.ui.theme.CineCard
-import com.cinevault.tv.ui.theme.CineGold
 import com.cinevault.tv.ui.theme.CineObsidian
-import com.cinevault.tv.ui.theme.CineSurface
 import com.cinevault.tv.ui.theme.CineTextPrimary
-import com.cinevault.tv.ui.theme.CineTextSecondary
 import com.cinevault.tv.ui.theme.CineVaultTVTheme
 import com.cinevault.tv.ui.theme.LocalAppLayoutMode
 import com.cinevault.tv.util.PerfLogger
@@ -123,14 +125,18 @@ import java.util.concurrent.atomic.AtomicLong
 
 private val detailNavCounter = AtomicLong(0L)
 
-enum class TopTab(val label: String, val icon: ImageVector) {
-    SEARCH("Search", Icons.Default.Search),
-    HOME("Home", Icons.Default.Home),
-    SHOWS("Shows", Icons.Default.Tv),
-    MOVIES("Movies", Icons.Default.Movie),
-    BROWSE("Browse", Icons.Default.Explore),
-    LIBRARY("My List", Icons.Default.Bookmark),
-    SETTINGS("Settings", Icons.Default.Settings)
+enum class TopTab(
+    val label: String,
+    val icon: ImageVector,
+    val unselectedIcon: ImageVector
+) {
+    SEARCH("Search", Icons.Default.Search, Icons.Outlined.Search),
+    HOME("Home", Icons.Default.Home, Icons.Outlined.Home),
+    SHOWS("TV Shows", Icons.Default.Tv, Icons.Outlined.Tv),
+    MOVIES("Movies", Icons.Default.Movie, Icons.Outlined.Movie),
+    BROWSE("Browse", Icons.Default.Explore, Icons.Outlined.Explore),
+    LIBRARY("My List", Icons.Default.Bookmark, Icons.Outlined.BookmarkBorder),
+    SETTINGS("Settings", Icons.Default.Settings, Icons.Outlined.Settings)
 }
 
 sealed interface TVRoute {
@@ -157,9 +163,9 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         WindowCompat.setDecorFitsSystemWindows(window, false)
         @Suppress("DEPRECATION")
-        window.statusBarColor = AndroidColor.parseColor("#000000")
+        window.statusBarColor = AndroidColor.TRANSPARENT
         @Suppress("DEPRECATION")
-        window.navigationBarColor = AndroidColor.parseColor("#141414")
+        window.navigationBarColor = AndroidColor.parseColor("#121212")
         WindowCompat.getInsetsController(window, window.decorView)?.apply {
             isAppearanceLightStatusBars = false
             isAppearanceLightNavigationBars = false
@@ -335,19 +341,28 @@ fun CineVaultTVRoot(
     }
 
     CompositionLocalProvider(LocalAppLayoutMode provides chosenMode) {
+        val isHomeTabActive = activeTab == TopTab.HOME || activeTab == TopTab.SHOWS || activeTab == TopTab.MOVIES
+        val isMobileEdgeToEdgeHome = chosenMode == AppLayoutMode.MOBILE &&
+            currentRoute is TVRoute.Root &&
+            isHomeTabActive
+
         val rootModifier = Modifier
             .fillMaxSize()
             .background(CineObsidian)
             .let { mod ->
                 if (chosenMode == AppLayoutMode.MOBILE) {
-                    mod.statusBarsPadding().navigationBarsPadding()
+                    val withNav = mod.navigationBarsPadding()
+                    if (isMobileEdgeToEdgeHome) withNav else withNav.statusBarsPadding()
                 } else {
                     mod
                 }
             }
 
         Column(modifier = rootModifier) {
-            OfflineStatusBanner(isMobile = chosenMode == AppLayoutMode.MOBILE)
+            OfflineStatusBanner(
+                isMobile = chosenMode == AppLayoutMode.MOBILE,
+                addStatusBarPadding = isMobileEdgeToEdgeHome
+            )
 
             @Composable
             fun RouteContent(route: TVRoute, isRouteActive: Boolean) {
@@ -395,6 +410,8 @@ fun CineVaultTVRoot(
                                         onOpenDetail = ::openDetail,
                                         onOpenWatch = { navigate(TVRoute.Watch(it)) },
                                         onOpenSettings = { activeTab = TopTab.SETTINGS },
+                                        onOpenSearch = { activeTab = TopTab.SEARCH },
+                                        onOpenMyList = { activeTab = TopTab.LIBRARY },
                                         onMoveToTopNav = ::requestTopNavFocus,
                                         onHasRowsChanged = { hasHomeRows = it },
                                         focusContentTrigger = homeFocusTrigger,
@@ -425,41 +442,12 @@ fun CineVaultTVRoot(
                                     Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                                         ActiveTabContent()
                                     }
-                                    NavigationBar(
-                                        containerColor = CineCard,
-                                        contentColor = CineTextPrimary,
-                                        windowInsets = WindowInsets(0, 0, 0, 0)
-                                    ) {
-                                        mobileTabs.forEach { tab ->
-                                            val selected = if (tab == TopTab.HOME) isHomeTab else activeTab == tab
-                                            NavigationBarItem(
-                                                selected = selected,
-                                                onClick = { activeTab = tab },
-                                                icon = {
-                                                    Icon(
-                                                        imageVector = tab.icon,
-                                                        contentDescription = tab.label,
-                                                        modifier = Modifier.size(22.dp)
-                                                    )
-                                                },
-                                                label = {
-                                                    Text(
-                                                        text = tab.label,
-                                                        fontSize = 11.sp,
-                                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                                        maxLines = 1
-                                                    )
-                                                },
-                                                colors = NavigationBarItemDefaults.colors(
-                                                    selectedIconColor = CineObsidian,
-                                                    selectedTextColor = CineGold,
-                                                    indicatorColor = CineGold,
-                                                    unselectedIconColor = CineTextSecondary,
-                                                    unselectedTextColor = CineTextSecondary
-                                                )
-                                            )
-                                        }
-                                    }
+                                    CineBottomNavBarMobile(
+                                        tabs = mobileTabs,
+                                        activeTab = activeTab,
+                                        isHomeTab = isHomeTab,
+                                        onSelectTab = { activeTab = it }
+                                    )
                                 }
                             } else {
                                 if (isHomeTab) {
@@ -712,7 +700,10 @@ fun CineVaultTVRoot(
 }
 
 @Composable
-private fun OfflineStatusBanner(isMobile: Boolean) {
+private fun OfflineStatusBanner(
+    isMobile: Boolean,
+    addStatusBarPadding: Boolean = false
+) {
     val networkConnected by CineVaultApplication.instance.networkMonitor.isConnected.collectAsState()
     if (!networkConnected) {
         Row(
@@ -722,6 +713,7 @@ private fun OfflineStatusBanner(isMobile: Boolean) {
                 .fillMaxWidth()
                 .background(CineCard)
                 .border(1.dp, Color(0xFFFF9800).copy(alpha = 0.4f))
+                .let { if (addStatusBarPadding) it.statusBarsPadding() else it }
                 .padding(horizontal = if (isMobile) 16.dp else 24.dp, vertical = 8.dp)
         ) {
             Icon(Icons.Default.WifiOff, contentDescription = null, tint = Color(0xFFFF9800), modifier = Modifier.size(16.dp))
@@ -731,6 +723,69 @@ private fun OfflineStatusBanner(isMobile: Boolean) {
                 fontSize = 13.sp,
                 fontWeight = FontWeight.SemiBold
             )
+        }
+    }
+}
+
+@Composable
+private fun CineBottomNavBarMobile(
+    tabs: List<TopTab>,
+    activeTab: TopTab,
+    isHomeTab: Boolean,
+    onSelectTab: (TopTab) -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(Color(0xFF121212))
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(0.5.dp)
+                .background(Color.White.copy(alpha = 0.10f))
+        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(58.dp)
+                .padding(horizontal = 4.dp)
+        ) {
+            tabs.forEach { tab ->
+                val selected = if (tab == TopTab.HOME) isHomeTab else activeTab == tab
+                val tint = if (selected) Color.White else Color(0xFF8C8C8C)
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            role = Role.Tab,
+                            onClick = { onSelectTab(tab) }
+                        )
+                ) {
+                    Icon(
+                        imageVector = if (selected) tab.icon else tab.unselectedIcon,
+                        contentDescription = tab.label,
+                        tint = tint,
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Text(
+                        text = tab.label,
+                        color = tint,
+                        fontSize = 10.sp,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(top = 3.dp)
+                    )
+                }
+            }
         }
     }
 }
@@ -746,12 +801,12 @@ private fun CineTopNavBarTV(
     onMoveDown: () -> Boolean,
     modifier: Modifier = Modifier
 ) {
-    val focusedFrostedColor = Color.White.copy(alpha = 0.14f)
-    val inactiveTint = Color.White.copy(alpha = 0.70f)
+    val focusedFrostedColor = Color.White.copy(alpha = 0.20f)
+    val inactiveTint = Color.White.copy(alpha = 0.74f)
     val settingsRequester = tabFocusRequesters.getValue(TopTab.SETTINGS)
     val searchRequester = tabFocusRequesters.getValue(TopTab.SEARCH)
-    val textTabs = remember {
-        listOf(TopTab.HOME, TopTab.SHOWS, TopTab.MOVIES, TopTab.BROWSE, TopTab.LIBRARY)
+    val categoryTabs = remember {
+        listOf(TopTab.HOME, TopTab.SHOWS, TopTab.MOVIES, TopTab.LIBRARY, TopTab.BROWSE)
     }
     val scrimBrush = remember {
         Brush.verticalGradient(
@@ -776,8 +831,8 @@ private fun CineTopNavBarTV(
             .padding(
                 start = 48.dp,
                 end = 48.dp,
-                top = 24.dp,
-                bottom = if (overHeroBackdrop) 22.dp else 8.dp
+                top = 22.dp,
+                bottom = if (overHeroBackdrop) 20.dp else 10.dp
             )
             .onPreviewKeyEvent { event ->
                 if (event.type == KeyEventType.KeyDown && event.key == Key.DirectionDown) {
@@ -788,151 +843,11 @@ private fun CineTopNavBarTV(
             }
             .focusGroup()
     ) {
-        // Left: Compact rounded-square Settings tile.
-        val settingsSelected = activeTab == TopTab.SETTINGS
-        DisposableEffect(TopTab.SETTINGS) {
-            onTabAttachmentChanged(TopTab.SETTINGS, true)
-            onDispose { onTabAttachmentChanged(TopTab.SETTINGS, false) }
-        }
-        CineInteractiveSurface(
-            onClick = { onSelectTab(TopTab.SETTINGS) },
-            shape = RoundedCornerShape(6.dp),
-            containerColor = if (settingsSelected) CineGold else Color.White.copy(alpha = 0.12f),
-            focusedContainerColor = if (settingsSelected) CineGold else focusedFrostedColor,
-            borderWidth = 0.dp,
-            borderColor = Color.Transparent,
-            glowColor = Color.Transparent,
-            focusedScale = 1.05f,
-            focusedElevation = 0.dp,
-            restingElevation = 0.dp,
-            cornerRadius = 6.dp,
-            modifier = Modifier
-                .align(Alignment.CenterStart)
-                .size(36.dp)
-                .focusRequester(settingsRequester)
-                .focusProperties {
-                    up = FocusRequester.Cancel
-                    left = FocusRequester.Cancel
-                    right = searchRequester
-                }
-        ) {
-            Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
-                Icon(
-                    imageVector = Icons.Default.Settings,
-                    contentDescription = TopTab.SETTINGS.label,
-                    tint = if (settingsSelected) CineObsidian else Color.White,
-                    modifier = Modifier.size(19.dp)
-                )
-            }
-        }
-
-        // Center: Circular Search icon + clean underlined navigation tabs.
+        // Left: Netflix-style red brand mark + CINEVAULT wordmark.
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.align(Alignment.Center)
-        ) {
-            val searchSelected = activeTab == TopTab.SEARCH
-            var searchFocused by remember { mutableStateOf(false) }
-            val homeRequester = tabFocusRequesters.getValue(TopTab.HOME)
-            DisposableEffect(TopTab.SEARCH) {
-                onTabAttachmentChanged(TopTab.SEARCH, true)
-                onDispose { onTabAttachmentChanged(TopTab.SEARCH, false) }
-            }
-            CineInteractiveSurface(
-                onClick = { onSelectTab(TopTab.SEARCH) },
-                shape = CircleShape,
-                containerColor = if (searchSelected) Color.White.copy(alpha = 0.12f) else Color.Transparent,
-                focusedContainerColor = focusedFrostedColor,
-                borderWidth = 0.dp,
-                borderColor = Color.Transparent,
-                glowColor = Color.Transparent,
-                focusedScale = 1.05f,
-                focusedElevation = 0.dp,
-                restingElevation = 0.dp,
-                isCircle = true,
-                onFocusStateChange = { searchFocused = it },
-                modifier = Modifier
-                    .size(38.dp)
-                    .focusRequester(searchRequester)
-                    .focusProperties {
-                        up = FocusRequester.Cancel
-                        left = settingsRequester
-                        right = homeRequester
-                    }
-            ) {
-                Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
-                    Icon(
-                        imageVector = Icons.Default.Search,
-                        contentDescription = TopTab.SEARCH.label,
-                        tint = if (searchSelected || searchFocused) Color.White else inactiveTint,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-            }
-
-            textTabs.forEachIndexed { index, tab ->
-                val selected = activeTab == tab
-                var tabFocused by remember { mutableStateOf(false) }
-                val requester = tabFocusRequesters.getValue(tab)
-                val leftRequester = if (index == 0) searchRequester else tabFocusRequesters.getValue(textTabs[index - 1])
-                val rightRequester = if (index == textTabs.lastIndex) FocusRequester.Cancel else tabFocusRequesters.getValue(textTabs[index + 1])
-
-                DisposableEffect(tab) {
-                    onTabAttachmentChanged(tab, true)
-                    onDispose { onTabAttachmentChanged(tab, false) }
-                }
-
-                CineInteractiveSurface(
-                    onClick = { onSelectTab(tab) },
-                    shape = RoundedCornerShape(6.dp),
-                    containerColor = Color.Transparent,
-                    focusedContainerColor = focusedFrostedColor,
-                    borderWidth = 0.dp,
-                    borderColor = Color.Transparent,
-                    glowColor = Color.Transparent,
-                    focusedScale = 1.04f,
-                    focusedElevation = 0.dp,
-                    restingElevation = 0.dp,
-                    cornerRadius = 6.dp,
-                    onFocusStateChange = { tabFocused = it },
-                    modifier = Modifier
-                        .focusRequester(requester)
-                        .focusProperties {
-                            up = FocusRequester.Cancel
-                            left = leftRequester
-                            right = rightRequester
-                        }
-                ) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 7.dp)
-                    ) {
-                        Text(
-                            text = tab.label,
-                            color = if (selected || tabFocused) Color.White else inactiveTint,
-                            fontSize = 15.sp,
-                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                            maxLines = 1
-                        )
-                        Box(
-                            modifier = Modifier
-                                .padding(top = 3.dp)
-                                .width(22.dp)
-                                .height(2.dp)
-                                .clip(RoundedCornerShape(50))
-                                .background(if (selected) Color.White else Color.Transparent)
-                        )
-                    }
-                }
-            }
-        }
-
-        // Right: Minimal red ribbon mark + bold geometric wordmark.
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(7.dp),
-            modifier = Modifier.align(Alignment.CenterEnd)
+            modifier = Modifier.align(Alignment.CenterStart)
         ) {
             Box(
                 modifier = Modifier
@@ -944,12 +859,151 @@ private fun CineTopNavBarTV(
             Text(
                 text = "CINEVAULT",
                 color = Color.White,
-                fontSize = 14.sp,
+                fontSize = 15.sp,
                 fontFamily = FontFamily.SansSerif,
                 fontWeight = FontWeight.Black,
-                letterSpacing = 1.4.sp,
+                letterSpacing = 1.6.sp,
                 maxLines = 1
             )
+        }
+
+        // Center: Clean Netflix-style category pills (Home, TV Shows, Movies, My List, Browse).
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.align(Alignment.Center)
+        ) {
+            categoryTabs.forEachIndexed { index, tab ->
+                val selected = activeTab == tab
+                var tabFocused by remember { mutableStateOf(false) }
+                val requester = tabFocusRequesters.getValue(tab)
+                val leftRequester = if (index == 0) FocusRequester.Cancel else tabFocusRequesters.getValue(categoryTabs[index - 1])
+                val rightRequester = if (index == categoryTabs.lastIndex) searchRequester else tabFocusRequesters.getValue(categoryTabs[index + 1])
+
+                DisposableEffect(tab) {
+                    onTabAttachmentChanged(tab, true)
+                    onDispose { onTabAttachmentChanged(tab, false) }
+                }
+
+                CineInteractiveSurface(
+                    onClick = { onSelectTab(tab) },
+                    shape = RoundedCornerShape(50),
+                    containerColor = if (selected) Color.White else Color.White.copy(alpha = 0.08f),
+                    focusedContainerColor = if (selected) Color.White else focusedFrostedColor,
+                    borderWidth = if (tabFocused && !selected) 1.5.dp else 1.dp,
+                    borderColor = when {
+                        selected -> Color.White
+                        tabFocused -> Color.White.copy(alpha = 0.72f)
+                        else -> Color.White.copy(alpha = 0.16f)
+                    },
+                    glowColor = Color.Transparent,
+                    focusedScale = 1.05f,
+                    focusedElevation = 0.dp,
+                    restingElevation = 0.dp,
+                    isPill = true,
+                    onFocusStateChange = { tabFocused = it },
+                    modifier = Modifier
+                        .focusRequester(requester)
+                        .focusProperties {
+                            up = FocusRequester.Cancel
+                            left = leftRequester
+                            right = rightRequester
+                        }
+                ) {
+                    Text(
+                        text = tab.label,
+                        color = if (selected) CineObsidian else if (tabFocused) Color.White else inactiveTint,
+                        fontSize = 13.5.sp,
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                        maxLines = 1,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 7.dp)
+                    )
+                }
+            }
+        }
+
+        // Right: Clean circular Search & Settings buttons.
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.align(Alignment.CenterEnd)
+        ) {
+            val browseRequester = tabFocusRequesters.getValue(TopTab.BROWSE)
+            val searchSelected = activeTab == TopTab.SEARCH
+            var searchFocused by remember { mutableStateOf(false) }
+            DisposableEffect(TopTab.SEARCH) {
+                onTabAttachmentChanged(TopTab.SEARCH, true)
+                onDispose { onTabAttachmentChanged(TopTab.SEARCH, false) }
+            }
+            CineInteractiveSurface(
+                onClick = { onSelectTab(TopTab.SEARCH) },
+                shape = CircleShape,
+                containerColor = if (searchSelected) Color.White else Color.White.copy(alpha = 0.10f),
+                focusedContainerColor = if (searchSelected) Color.White else focusedFrostedColor,
+                borderWidth = 0.dp,
+                borderColor = Color.Transparent,
+                glowColor = Color.Transparent,
+                focusedScale = 1.06f,
+                focusedElevation = 0.dp,
+                restingElevation = 0.dp,
+                isCircle = true,
+                onFocusStateChange = { searchFocused = it },
+                modifier = Modifier
+                    .size(38.dp)
+                    .focusRequester(searchRequester)
+                    .focusProperties {
+                        up = FocusRequester.Cancel
+                        left = browseRequester
+                        right = settingsRequester
+                    }
+            ) {
+                Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                    Icon(
+                        imageVector = Icons.Default.Search,
+                        contentDescription = TopTab.SEARCH.label,
+                        tint = if (searchSelected) CineObsidian else if (searchFocused) Color.White else inactiveTint,
+                        modifier = Modifier.size(19.dp)
+                    )
+                }
+            }
+
+            val settingsSelected = activeTab == TopTab.SETTINGS
+            var settingsFocused by remember { mutableStateOf(false) }
+            DisposableEffect(TopTab.SETTINGS) {
+                onTabAttachmentChanged(TopTab.SETTINGS, true)
+                onDispose { onTabAttachmentChanged(TopTab.SETTINGS, false) }
+            }
+            CineInteractiveSurface(
+                onClick = { onSelectTab(TopTab.SETTINGS) },
+                shape = CircleShape,
+                containerColor = if (settingsSelected) Color.White else Color.White.copy(alpha = 0.10f),
+                focusedContainerColor = if (settingsSelected) Color.White else focusedFrostedColor,
+                borderWidth = 0.dp,
+                borderColor = Color.Transparent,
+                glowColor = Color.Transparent,
+                focusedScale = 1.06f,
+                focusedElevation = 0.dp,
+                restingElevation = 0.dp,
+                isCircle = true,
+                onFocusStateChange = { settingsFocused = it },
+                modifier = Modifier
+                    .size(38.dp)
+                    .focusRequester(settingsRequester)
+                    .focusProperties {
+                        up = FocusRequester.Cancel
+                        left = searchRequester
+                        right = FocusRequester.Cancel
+                    }
+            ) {
+                Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                    Icon(
+                        imageVector = Icons.Default.Settings,
+                        contentDescription = TopTab.SETTINGS.label,
+                        tint = if (settingsSelected) CineObsidian else if (settingsFocused) Color.White else inactiveTint,
+                        modifier = Modifier.size(19.dp)
+                    )
+                }
+            }
         }
     }
 }

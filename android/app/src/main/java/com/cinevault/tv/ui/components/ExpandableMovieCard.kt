@@ -117,7 +117,6 @@ import com.cinevault.tv.ui.theme.AppLayoutMode
 import com.cinevault.tv.ui.theme.CineAccentRed
 import com.cinevault.tv.ui.theme.CineBorder
 import com.cinevault.tv.ui.theme.CineCard
-import com.cinevault.tv.ui.theme.CineGold
 import com.cinevault.tv.ui.theme.CineObsidian
 import com.cinevault.tv.ui.theme.CineSurface
 import com.cinevault.tv.ui.theme.CineTextPrimary
@@ -382,8 +381,8 @@ fun ExpandableMovieCard(
                             .border(0.75.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(6.dp))
                             .padding(horizontal = 6.dp, vertical = 3.dp)
                     ) {
-                        Icon(Icons.Default.Star, contentDescription = null, tint = CineGold, modifier = Modifier.size(10.dp))
-                        Text(item.formattedRating, color = CineGold, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                        Icon(Icons.Default.Star, contentDescription = null, tint = CineAccentRed, modifier = Modifier.size(10.dp))
+                        Text(item.formattedRating, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                     }
                 }
 
@@ -803,7 +802,7 @@ private fun ExpandedCardInfoPanel(
             if (hasRating) {
                 Text(
                     text = "★ ${item.formattedRating}",
-                    color = CineGold,
+                    color = CineAccentRed,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1
