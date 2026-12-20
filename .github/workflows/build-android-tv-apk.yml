@@ -90,7 +90,7 @@ jobs:
           fi
 
       - name: Build Signed & Minified Android TV Release APK
-        run: gradle -p android assembleRelease --no-daemon -PrequireFfmpegDecoder=true
+        run: gradle -p android assembleRelease --no-daemon -PrequireFfmpegDecoder=true --stacktrace --max-workers=2
 
       - name: Verify Signed Release APK
         run: |
