@@ -12,10 +12,12 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.BringIntoViewSpec
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
@@ -45,26 +47,35 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -82,6 +93,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.inset
 import androidx.compose.ui.graphics.graphicsLayer
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
@@ -90,6 +102,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
@@ -438,6 +451,176 @@ fun CineChip(
             maxLines = 1,
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp)
         )
+    }
+}
+
+@Composable
+fun CineSeasonDropdown(
+    seasonNumbers: List<Int>,
+    selectedSeason: Int,
+    onSelectSeason: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+    triggerModifier: Modifier = Modifier,
+    triggerFocusRequester: FocusRequester? = null,
+    isActive: Boolean = true,
+    accentColor: Color = CineGold
+) {
+    val scope = rememberCoroutineScope()
+    var expanded by remember { mutableStateOf(false) }
+    var isTriggerFocused by remember { mutableStateOf(false) }
+    val fallbackTriggerRequester = remember { FocusRequester() }
+    val resolvedTriggerRequester = triggerFocusRequester ?: fallbackTriggerRequester
+    val selectedItemFocusRequester = remember { FocusRequester() }
+    val triggerShape = RoundedCornerShape(8.dp)
+
+    fun closeMenu() {
+        expanded = false
+        scope.launch {
+            withFrameNanos { }
+            runCatching { resolvedTriggerRequester.requestFocus() }
+        }
+    }
+
+    LaunchedEffect(isActive) {
+        if (!isActive && expanded) {
+            expanded = false
+        }
+    }
+
+    LaunchedEffect(expanded) {
+        if (expanded) {
+            repeat(2) {
+                withFrameNanos { }
+                val focused = runCatching {
+                    selectedItemFocusRequester.requestFocus()
+                    true
+                }.getOrDefault(false)
+                if (focused) return@LaunchedEffect
+            }
+        }
+    }
+
+    Box(modifier = modifier) {
+        CineInteractiveSurface(
+            onClick = {
+                if (seasonNumbers.isNotEmpty()) {
+                    expanded = !expanded
+                }
+            },
+            shape = triggerShape,
+            containerColor = CineCard,
+            focusedContainerColor = CineSurface,
+            borderWidth = 1.dp,
+            borderColor = if (expanded) accentColor else CineBorder,
+            glowColor = accentColor,
+            focusedScale = 1.04f,
+            focusedElevation = 12.dp,
+            restingElevation = 0.dp,
+            cornerRadius = 8.dp,
+            onFocusStateChange = { isTriggerFocused = it },
+            modifier = triggerModifier.focusRequester(resolvedTriggerRequester)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp)
+            ) {
+                Text(
+                    text = "Season $selectedSeason",
+                    color = if (isTriggerFocused || expanded) Color.White else CineTextPrimary,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1
+                )
+                Icon(
+                    imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                    contentDescription = if (expanded) "Close seasons menu" else "Select season",
+                    tint = if (isTriggerFocused || expanded) Color.White else CineTextSecondary,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { closeMenu() },
+            offset = DpOffset(0.dp, 6.dp),
+            shape = RoundedCornerShape(10.dp),
+            containerColor = CineSurface,
+            tonalElevation = 0.dp,
+            shadowElevation = 12.dp,
+            border = BorderStroke(1.dp, CineBorder),
+            modifier = Modifier
+                .widthIn(min = 168.dp)
+                .heightIn(max = 320.dp)
+        ) {
+            val activeFocusSeason = if (selectedSeason in seasonNumbers) selectedSeason else seasonNumbers.firstOrNull()
+            seasonNumbers.forEach { seasonNum ->
+                key(seasonNum) {
+                    val isSelected = seasonNum == selectedSeason
+                    var isItemFocused by remember { mutableStateOf(false) }
+                    val itemShape = RoundedCornerShape(6.dp)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                            .then(
+                                if (seasonNum == activeFocusSeason) {
+                                    Modifier.focusRequester(selectedItemFocusRequester)
+                                } else {
+                                    Modifier
+                                }
+                            )
+                            .clip(itemShape)
+                            .background(
+                                when {
+                                    isItemFocused -> Color.White.copy(alpha = 0.16f)
+                                    isSelected -> accentColor.copy(alpha = 0.14f)
+                                    else -> Color.Transparent
+                                }
+                            )
+                            .then(
+                                if (isItemFocused) Modifier.border(2.dp, Color.White, itemShape)
+                                else Modifier
+                            )
+                            .onFocusChanged { isItemFocused = it.hasFocus }
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = ripple(color = accentColor.copy(alpha = 0.25f)),
+                                role = Role.Button,
+                                onClick = {
+                                    closeMenu()
+                                    if (!isSelected) onSelectSeason(seasonNum)
+                                }
+                            )
+                            .padding(horizontal = 12.dp, vertical = 10.dp)
+                    ) {
+                        Text(
+                            text = "Season $seasonNum",
+                            color = when {
+                                isItemFocused -> Color.White
+                                isSelected -> accentColor
+                                else -> CineTextPrimary
+                            },
+                            fontSize = 14.sp,
+                            fontWeight = if (isSelected || isItemFocused) FontWeight.SemiBold else FontWeight.Medium,
+                            maxLines = 1
+                        )
+                        if (isSelected) {
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Icon(
+                                imageVector = Icons.Default.Check,
+                                contentDescription = "Selected",
+                                tint = if (isItemFocused) Color.White else accentColor,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 

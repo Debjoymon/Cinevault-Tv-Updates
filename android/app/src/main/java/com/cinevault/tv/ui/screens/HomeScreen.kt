@@ -34,6 +34,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Key
@@ -109,6 +110,7 @@ import com.cinevault.tv.ui.components.SHOWCASE_ROW_TITLE_HEIGHT
 import com.cinevault.tv.ui.components.SHOWCASE_SPRING
 import com.cinevault.tv.ui.components.ShowcaseMetadataPanel
 import com.cinevault.tv.ui.components.ShowcaseRowTV
+import com.cinevault.tv.ui.components.Top10RankNumber
 import com.cinevault.tv.ui.components.showcaseCardKeyFor
 import com.cinevault.tv.ui.components.showcaseRowOffsetPx
 import com.cinevault.tv.ui.theme.AppLayoutMode
@@ -930,13 +932,13 @@ private fun MobileHomeContent(
                 )
                 LazyRow(
                     contentPadding = PaddingValues(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(if (row.isRanked) 8.dp else 10.dp)
                 ) {
-                    items(
+                    itemsIndexed(
                         items = row.items,
-                        key = { showcaseCardKeyFor(row.id, it) },
-                        contentType = { "mobile_poster" }
-                    ) { item ->
+                        key = { _, it -> showcaseCardKeyFor(row.id, it) },
+                        contentType = { _, _ -> if (row.isRanked) "mobile_ranked_poster" else "mobile_poster" }
+                    ) { index, item ->
                         val cardKey = showcaseCardKeyFor(row.id, item)
                         val progress = progressByKey["${item.resolvedMediaType.rawValue}:${item.id}"]
                         val fraction = progress?.progressFraction?.toFloat()?.coerceIn(0f, 1f) ?: 0f
@@ -952,22 +954,7 @@ private fun MobileHomeContent(
                                     .build()
                             }
                         }
-                        Box(
-                            modifier = Modifier
-                                .width(120.dp)
-                                .height(180.dp)
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(CineCard)
-                                .combinedClickable(
-                                    onClick = {
-                                        if (row.isContinueWatching) onResumeContinueWatching(item, cardKey)
-                                        else onOpenDetail(item, cardKey)
-                                    },
-                                    onLongClick = if (row.isContinueWatching) {
-                                        { onRequestRemoveContinue(item) }
-                                    } else null
-                                )
-                        ) {
+                        val posterContent: @Composable () -> Unit = {
                             if (posterRequest != null) {
                                 val painter = rememberAsyncImagePainter(model = posterRequest)
                                 if (painter.state is AsyncImagePainter.State.Error) {
@@ -998,6 +985,54 @@ private fun MobileHomeContent(
                                             .background(CineGold)
                                     )
                                 }
+                            }
+                        }
+                        if (row.isRanked) {
+                            Box(
+                                modifier = Modifier
+                                    .width(166.dp)
+                                    .height(180.dp)
+                                    .combinedClickable(
+                                        onClick = { onOpenDetail(item, cardKey) }
+                                    )
+                            ) {
+                                Top10RankNumber(
+                                    rank = index + 1,
+                                    isCompact = true,
+                                    outlineAlphaProvider = { 0.80f },
+                                    modifier = Modifier
+                                        .width(64.dp)
+                                        .align(Alignment.BottomStart)
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .width(114.dp)
+                                        .height(171.dp)
+                                        .align(Alignment.BottomEnd)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(CineCard)
+                                ) {
+                                    posterContent()
+                                }
+                            }
+                        } else {
+                            Box(
+                                modifier = Modifier
+                                    .width(120.dp)
+                                    .height(180.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(CineCard)
+                                    .combinedClickable(
+                                        onClick = {
+                                            if (row.isContinueWatching) onResumeContinueWatching(item, cardKey)
+                                            else onOpenDetail(item, cardKey)
+                                        },
+                                        onLongClick = if (row.isContinueWatching) {
+                                            { onRequestRemoveContinue(item) }
+                                        } else null
+                                    )
+                            ) {
+                                posterContent()
                             }
                         }
                     }

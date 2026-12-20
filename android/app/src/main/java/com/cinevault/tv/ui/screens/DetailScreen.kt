@@ -51,8 +51,6 @@ import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.ExpandLess
-import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.ThumbUp
@@ -132,8 +130,8 @@ import com.cinevault.tv.model.ShowDetail
 import com.cinevault.tv.model.VideoItem
 import com.cinevault.tv.model.WatchTarget
 import com.cinevault.tv.player.TrailerPreviewPlayerHolder
-import com.cinevault.tv.ui.components.CineChip
 import com.cinevault.tv.ui.components.CineInteractiveSurface
+import com.cinevault.tv.ui.components.CineSeasonDropdown
 import com.cinevault.tv.ui.components.CineTVButton
 import com.cinevault.tv.ui.components.PosterFallbackBox
 import com.cinevault.tv.ui.components.TVStartBringIntoViewSpec
@@ -234,8 +232,6 @@ fun DetailScreen(
     var episodes by remember(uniqueMediaKey) { mutableStateOf<List<EpisodeItem>>(emptyList()) }
     var loadingEpisodes by remember(uniqueMediaKey) { mutableStateOf(false) }
 
-    var isOverviewExpanded by remember(uniqueMediaKey) { mutableStateOf(false) }
-    var canExpandOverview by remember(uniqueMediaKey) { mutableStateOf(false) }
     var isCastExpanded by remember(uniqueMediaKey) { mutableStateOf(false) }
 
     var isLifecycleResumed by remember { mutableStateOf(true) }
@@ -457,25 +453,21 @@ fun DetailScreen(
     val addFocusRequester = remember(uniqueMediaKey) { FocusRequester() }
     val likeFocusRequester = remember(uniqueMediaKey) { FocusRequester() }
     val muteFocusRequester = remember(uniqueMediaKey) { FocusRequester() }
-    val expandFocusRequester = remember(uniqueMediaKey) { FocusRequester() }
     val castMoreFocusRequester = remember(uniqueMediaKey) { FocusRequester() }
     val firstSeasonFocusRequester = remember(uniqueMediaKey) { FocusRequester() }
     val firstRecFocusRequester = remember(uniqueMediaKey) { FocusRequester() }
 
     var isHeroComposed by remember(uniqueMediaKey) { mutableStateOf(false) }
-    var isExpandComposed by remember(uniqueMediaKey) { mutableStateOf(false) }
     var isCastMoreComposed by remember(uniqueMediaKey) { mutableStateOf(false) }
     var isSeasonsComposed by remember(uniqueMediaKey) { mutableStateOf(false) }
     var isRecsComposed by remember(uniqueMediaKey) { mutableStateOf(false) }
 
     val hasMuteButton = trailerSource != null && !hasPlayerError
-    val showExpandButton = resolvedOverview != null && (canExpandOverview || isOverviewExpanded)
     val showCastMoreButton = cast.size > 3
     val showSeasonsSection = isTV && seasonNumbers.isNotEmpty()
 
     val heroOrDefault = if (isHeroComposed) playFocusRequester else FocusRequester.Default
     val firstBelowHero = when {
-        showExpandButton && isExpandComposed -> expandFocusRequester
         showCastMoreButton && isCastMoreComposed -> castMoreFocusRequester
         showSeasonsSection && isSeasonsComposed -> firstSeasonFocusRequester
         recs.isNotEmpty() && isRecsComposed -> firstRecFocusRequester
@@ -487,13 +479,11 @@ fun DetailScreen(
         else -> FocusRequester.Default
     }
     val aboveSeasons = when {
-        showExpandButton && isExpandComposed -> expandFocusRequester
         showCastMoreButton && isCastMoreComposed -> castMoreFocusRequester
         else -> heroOrDefault
     }
     val aboveRecs = when {
         showSeasonsSection && isSeasonsComposed -> firstSeasonFocusRequester
-        showExpandButton && isExpandComposed -> expandFocusRequester
         showCastMoreButton && isCastMoreComposed -> castMoreFocusRequester
         else -> heroOrDefault
     }
@@ -1055,50 +1045,15 @@ fun DetailScreen(
                             }
                         }
 
-                        // Description (wider gap above, max 4 lines with expand toggle; text never focusable)
+                        // Description (auto-expanded; text never focusable)
                         if (resolvedOverview != null) {
                             Spacer(modifier = Modifier.height(12.dp))
                             Text(
                                 text = resolvedOverview,
                                 color = CineTextPrimary.copy(alpha = 0.92f),
                                 fontSize = 14.sp,
-                                lineHeight = 21.sp,
-                                maxLines = if (isOverviewExpanded) Int.MAX_VALUE else 4,
-                                overflow = TextOverflow.Ellipsis,
-                                onTextLayout = { result ->
-                                    if (!isOverviewExpanded) {
-                                        canExpandOverview = result.hasVisualOverflow
-                                    }
-                                }
+                                lineHeight = 21.sp
                             )
-
-                            if (showExpandButton) {
-                                DisposableEffect(Unit) {
-                                    isExpandComposed = true
-                                    onDispose { isExpandComposed = false }
-                                }
-                                DetailTextToggleButton(
-                                    text = if (isOverviewExpanded) "Show less" else "Expand",
-                                    icon = if (isOverviewExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                                    onClick = { isOverviewExpanded = !isOverviewExpanded },
-                                    modifier = Modifier
-                                        .focusRequester(expandFocusRequester)
-                                        .focusProperties {
-                                            up = heroOrDefault
-                                            left = FocusRequester.Cancel
-                                            right = if (isTwoColumn && showCastMoreButton && isCastMoreComposed) {
-                                                castMoreFocusRequester
-                                            } else {
-                                                FocusRequester.Cancel
-                                            }
-                                            down = if (!isTwoColumn && showCastMoreButton && isCastMoreComposed) {
-                                                castMoreFocusRequester
-                                            } else {
-                                                belowInfo
-                                            }
-                                        }
-                                )
-                            }
                         } else if (!isDetailLoaded && loadError == null) {
                             Spacer(modifier = Modifier.height(12.dp))
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1242,18 +1197,8 @@ fun DetailScreen(
                                             .align(Alignment.CenterVertically)
                                             .focusRequester(castMoreFocusRequester)
                                             .focusProperties {
-                                                up = if (isTwoColumn) {
-                                                    heroOrDefault
-                                                } else if (showExpandButton && isExpandComposed) {
-                                                    expandFocusRequester
-                                                } else {
-                                                    heroOrDefault
-                                                }
-                                                left = if (isTwoColumn && showExpandButton && isExpandComposed) {
-                                                    expandFocusRequester
-                                                } else {
-                                                    FocusRequester.Cancel
-                                                }
+                                                up = heroOrDefault
+                                                left = FocusRequester.Cancel
                                                 right = FocusRequester.Cancel
                                                 down = belowInfo
                                             }
@@ -1322,60 +1267,48 @@ fun DetailScreen(
                         exit = fadeOut(tween(150))
                     ) {
                         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Text(
-                                text = "Episodes",
-                                color = CineTextPrimary,
-                                fontSize = if (isCompactPhone) 17.sp else 19.sp,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(horizontal = hPad)
-                            )
-
-                            CompositionLocalProvider(LocalBringIntoViewSpec provides TVStartBringIntoViewSpec) {
-                                LazyRow(
-                                    contentPadding = PaddingValues(horizontal = hPad, vertical = 4.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    itemsIndexed(
-                                        items = seasonNumbers,
-                                        key = { _, num -> "season_${item.id}_$num" },
-                                        contentType = { _, _ -> "season_chip" }
-                                    ) { index, seasonNum ->
-                                        if (index == 0) {
-                                            DisposableEffect(Unit) {
-                                                isSeasonsComposed = true
-                                                onDispose { isSeasonsComposed = false }
-                                            }
+                            DisposableEffect(Unit) {
+                                isSeasonsComposed = true
+                                onDispose { isSeasonsComposed = false }
+                            }
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = hPad)
+                            ) {
+                                Text(
+                                    text = "Episodes",
+                                    color = CineTextPrimary,
+                                    fontSize = if (isCompactPhone) 17.sp else 19.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                CineSeasonDropdown(
+                                    seasonNumbers = seasonNumbers,
+                                    selectedSeason = selectedSeason,
+                                    onSelectSeason = { seasonNum ->
+                                        selectedSeason = seasonNum
+                                        scope.launch {
+                                            loadingEpisodes = true
+                                            episodes = runCatching {
+                                                tmdb.fetchSeasonEpisodes(item.id, seasonNum)
+                                            }.getOrDefault(emptyList())
+                                            loadingEpisodes = false
                                         }
-                                        CineChip(
-                                            text = "Season $seasonNum",
-                                            isSelected = selectedSeason == seasonNum,
-                                            accentColor = CineGold,
-                                            onClick = {
-                                                if (selectedSeason != seasonNum) {
-                                                    selectedSeason = seasonNum
-                                                    scope.launch {
-                                                        loadingEpisodes = true
-                                                        episodes = runCatching {
-                                                            tmdb.fetchSeasonEpisodes(item.id, seasonNum)
-                                                        }.getOrDefault(emptyList())
-                                                        loadingEpisodes = false
-                                                    }
-                                                }
-                                            },
-                                            modifier = Modifier
-                                                .then(
-                                                    if (index == 0) Modifier.focusRequester(firstSeasonFocusRequester)
-                                                    else Modifier
-                                                )
-                                                .focusProperties {
-                                                    up = aboveSeasons
-                                                    if (episodes.isEmpty() && recs.isNotEmpty() && isRecsComposed) {
-                                                        down = firstRecFocusRequester
-                                                    }
-                                                }
-                                        )
+                                    },
+                                    triggerFocusRequester = firstSeasonFocusRequester,
+                                    isActive = isRouteActive,
+                                    accentColor = CineGold,
+                                    triggerModifier = Modifier.focusProperties {
+                                        up = aboveSeasons
+                                        left = FocusRequester.Cancel
+                                        right = FocusRequester.Cancel
+                                        if (episodes.isEmpty() && recs.isNotEmpty() && isRecsComposed) {
+                                            down = firstRecFocusRequester
+                                        }
                                     }
-                                }
+                                )
                             }
 
                             if (loadingEpisodes) {
@@ -1829,55 +1762,6 @@ private fun DetailInlineItalicToggle(
             fontWeight = FontWeight.Medium,
             maxLines = 1
         )
-    }
-}
-
-@Composable
-private fun DetailTextToggleButton(
-    text: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    icon: ImageVector? = null
-) {
-    var isFocused by remember { mutableStateOf(false) }
-    val shape = RoundedCornerShape(4.dp)
-
-    CineInteractiveSurface(
-        onClick = onClick,
-        shape = shape,
-        containerColor = CineSurface.copy(alpha = 0.65f),
-        focusedContainerColor = CineSurface,
-        borderWidth = 1.dp,
-        borderColor = CineBorder,
-        glowColor = CineGold,
-        focusedScale = 1.05f,
-        focusedElevation = 10.dp,
-        restingElevation = 0.dp,
-        cornerRadius = 4.dp,
-        onFocusStateChange = { isFocused = it },
-        modifier = modifier
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-        ) {
-            Text(
-                text = text,
-                color = if (isFocused) Color.White else CineTextPrimary,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1
-            )
-            if (icon != null) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = if (isFocused) Color.White else CineTextSecondary,
-                    modifier = Modifier.size(16.dp)
-                )
-            }
-        }
     }
 }
 

@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
@@ -58,6 +59,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
@@ -67,7 +69,9 @@ import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.Placeable
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -96,6 +100,7 @@ import com.cinevault.tv.model.PlaybackProgressItem
 import com.cinevault.tv.player.TrailerPreviewPlayerHolder
 import com.cinevault.tv.ui.theme.CineCard
 import com.cinevault.tv.ui.theme.CineGold
+import com.cinevault.tv.ui.theme.CineObsidian
 import com.cinevault.tv.ui.theme.CineTextPrimary
 import com.cinevault.tv.ui.theme.CineTextSecondary
 import com.cinevault.tv.viewmodel.HomeRow
@@ -159,9 +164,10 @@ fun showcaseCardOffsetPx(
     posterW: Float,
     expandedW: Float,
     spacing: Float,
-    rowExpand: Float
+    rowExpand: Float,
+    rankLeadPx: Float = 0f
 ): Float {
-    val slot = posterW + spacing
+    val slot = posterW + rankLeadPx + spacing
     val extra = (expandedW - posterW) * rowExpand.coerceIn(0f, 1f)
     return when {
         d <= 0f -> d * slot
@@ -274,7 +280,10 @@ fun ShowcaseRowTV(
     val expandedWPx = with(density) { expandedWidth.toPx() }
     val cardHPx = with(density) { cardHeight.toPx() }
     val spacingPx = with(density) { SHOWCASE_CARD_SPACING.toPx() }
-    val expandedWInt = expandedWPx.roundToInt().coerceAtLeast(1)
+    val rankSlotWidth = if (row.isRanked) (cardHeight * 0.40f).coerceIn(72.dp, 98.dp) else 0.dp
+    val rankOverlap = if (row.isRanked) 14.dp else 0.dp
+    val rankLeadPx = with(density) { rankSlotWidth.toPx() }
+    val nodeWInt = (rankLeadPx + expandedWPx).roundToInt().coerceAtLeast(1)
     val cardHInt = cardHPx.roundToInt().coerceAtLeast(1)
     val cornerRadiusPx = with(density) { 8.dp.toPx() }
     val focusStrokePx = with(density) { 3.dp.toPx() }
@@ -405,8 +414,8 @@ fun ShowcaseRowTV(
         for (idx in visibleRange) {
             val d = idx - pos
             val expand = (1f - abs(d)).coerceIn(0f, 1f) * rowExpand
-            val x = showcaseCardOffsetPx(d, posterWPx, expandedWPx, spacingPx, rowExpand)
-            val w = posterWPx + (if (extra > 0f) (expandedWPx - posterWPx) * expand else 0f)
+            val x = showcaseCardOffsetPx(d, posterWPx, expandedWPx, spacingPx, rowExpand, rankLeadPx)
+            val w = rankLeadPx + posterWPx + (if (extra > 0f) (expandedWPx - posterWPx) * expand else 0f)
             if (localX >= x && localX <= x + w) return idx
         }
         return null
@@ -436,8 +445,8 @@ fun ShowcaseRowTV(
         val visibleCols = remember(visibleRange.first, visibleRange.last) {
             (visibleRange.first..visibleRange.last).toList()
         }
-        val fixedCardConstraints = remember(expandedWInt, cardHInt) {
-            Constraints.fixed(expandedWInt, cardHInt)
+        val fixedCardConstraints = remember(nodeWInt, cardHInt) {
+            Constraints.fixed(nodeWInt, cardHInt)
         }
 
         Layout(
@@ -494,7 +503,10 @@ fun ShowcaseRowTV(
                             prefetchedLogoUrl = logoUrl,
                             progressFraction = progressFraction,
                             trailerSource = if (isRowActive && isSelected && shouldPlayActiveVideo) activeMetadata.source else null,
-                            playerHolder = trailerPlayerHolder
+                            playerHolder = trailerPlayerHolder,
+                            rank = if (row.isRanked) colIndex + 1 else null,
+                            rankSlotWidth = rankSlotWidth,
+                            rankOverlap = rankOverlap
                         )
                     }
                 }
@@ -534,7 +546,8 @@ fun ShowcaseRowTV(
                             posterW = posterWPx,
                             expandedW = expandedWPx,
                             spacing = spacingPx,
-                            rowExpand = rowExpand
+                            rowExpand = rowExpand,
+                            rankLeadPx = rankLeadPx
                         )
                     }
                 }
@@ -588,7 +601,10 @@ private fun ShowcaseCardNode(
     prefetchedLogoUrl: String?,
     progressFraction: Float,
     trailerSource: TrailerSource?,
-    playerHolder: TrailerPreviewPlayerHolder
+    playerHolder: TrailerPreviewPlayerHolder,
+    rank: Int? = null,
+    rankSlotWidth: Dp = 0.dp,
+    rankOverlap: Dp = 0.dp
 ) {
     val context = LocalContext.current
     val extraWPx = expandedWPx - posterWPx
@@ -642,12 +658,35 @@ private fun ShowcaseCardNode(
         Modifier
     }
 
-    // Outer box is measured ONCE at fixed expandedWidth x cardHeight.
+    // Outer box is measured ONCE at fixed expandedWidth (plus rankSlotWidth for Top 10 rows) x cardHeight.
     // All width reveal, dim overlay, and focus border rendering happens in the GPU draw/layer phase.
     Box(
-        modifier = Modifier
-            .size(expandedWidth, cardHeight)
-            .then(sharedArtModifier)
+        modifier = if (rank != null) {
+            Modifier.size(rankSlotWidth + expandedWidth, cardHeight)
+        } else {
+            Modifier.size(expandedWidth, cardHeight)
+        }
+    ) {
+        if (rank != null) {
+            Top10RankNumber(
+                rank = rank,
+                isCompact = false,
+                outlineAlphaProvider = {
+                    val rowE = rowExpandProvider().coerceIn(0f, 1f)
+                    val cardE = expandProvider().coerceIn(0f, 1f)
+                    val focusedBoost = if (isContentFocusedProvider()) cardE * 0.28f else 0f
+                    (0.38f + 0.34f * rowE + focusedBoost).coerceIn(0f, 1f)
+                },
+                modifier = Modifier
+                    .width(rankSlotWidth + rankOverlap)
+                    .align(Alignment.BottomStart)
+            )
+        }
+        Box(
+            modifier = Modifier
+                .size(expandedWidth, cardHeight)
+                .align(if (rank != null) Alignment.TopEnd else Alignment.TopStart)
+                .then(sharedArtModifier)
             .drawWithContent {
                 drawContent()
                 val expand = expandProvider().coerceIn(0f, 1f)
@@ -854,6 +893,75 @@ private fun ShowcaseCardNode(
                 }
             }
         }
+    }
+    }
+}
+
+@Composable
+fun Top10RankNumber(
+    rank: Int,
+    modifier: Modifier = Modifier,
+    isCompact: Boolean = false,
+    outlineAlphaProvider: () -> Float = { 0.80f }
+) {
+    val density = LocalDensity.current
+    val isDoubleDigit = rank >= 10
+    val fontSizeSp = when {
+        isCompact && isDoubleDigit -> 84.sp
+        isCompact -> 114.sp
+        isDoubleDigit -> 118.sp
+        else -> 162.sp
+    }
+    val letterSpacingSp = when {
+        isCompact && isDoubleDigit -> (-10).sp
+        isCompact -> (-3).sp
+        isDoubleDigit -> (-14).sp
+        else -> (-4).sp
+    }
+    val strokeWidthPx = with(density) { (if (isCompact) 2.5.dp else 3.5.dp).toPx() }
+    val baselineOffsetPx = with(density) { (if (isCompact) 14.dp else 20.dp).toPx() }
+    val label = rank.toString()
+
+    val baseStyle = TextStyle(
+        fontSize = fontSizeSp,
+        lineHeight = fontSizeSp,
+        fontWeight = FontWeight.Black,
+        letterSpacing = letterSpacingSp,
+        platformStyle = PlatformTextStyle(includeFontPadding = false)
+    )
+    val strokeStyle = remember(fontSizeSp, letterSpacingSp, strokeWidthPx) {
+        baseStyle.copy(
+            drawStyle = Stroke(
+                miter = 6f,
+                width = strokeWidthPx,
+                join = StrokeJoin.Round
+            )
+        )
+    }
+
+    Box(
+        contentAlignment = Alignment.BottomEnd,
+        modifier = modifier.graphicsLayer {
+            translationY = baselineOffsetPx
+        }
+    ) {
+        Text(
+            text = label,
+            color = CineObsidian,
+            style = baseStyle,
+            maxLines = 1,
+            softWrap = false
+        )
+        Text(
+            text = label,
+            color = Color.White,
+            style = strokeStyle,
+            maxLines = 1,
+            softWrap = false,
+            modifier = Modifier.graphicsLayer {
+                alpha = outlineAlphaProvider().coerceIn(0f, 1f)
+            }
+        )
     }
 }
 

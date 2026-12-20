@@ -14,6 +14,7 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
@@ -45,6 +46,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -66,6 +68,7 @@ import androidx.compose.material.icons.filled.ScreenRotation
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Translate
+import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -80,6 +83,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -94,6 +98,7 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.changedToUp
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -112,7 +117,13 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
+import coil.compose.AsyncImagePainter
+import coil.compose.rememberAsyncImagePainter
+import coil.request.CachePolicy
+import coil.request.ImageRequest
+import coil.size.Scale
 import com.cinevault.tv.CineVaultApplication
+import com.cinevault.tv.model.EpisodeItem
 import com.cinevault.tv.model.SubtitleTrackItem
 import com.cinevault.tv.player.AudioDecoderMode
 import com.cinevault.tv.player.AudioPlaybackError
@@ -122,6 +133,7 @@ import com.cinevault.tv.player.formatPlaybackSpeed
 import com.cinevault.tv.player.isFfmpegExtensionAvailable
 import com.cinevault.tv.ui.components.CineChip
 import com.cinevault.tv.ui.components.CineInteractiveSurface
+import com.cinevault.tv.ui.components.CineSeasonDropdown
 import com.cinevault.tv.ui.components.CineTVButton
 import com.cinevault.tv.ui.components.CineTVIconButton
 import com.cinevault.tv.ui.components.tvFocusHighlight
@@ -148,7 +160,17 @@ fun ExoPlayerScreen(
     externalSubtitles: List<SubtitleTrackItem>,
     onSaveProgress: (Double, Double) -> Unit,
     onPlayNextEpisode: (() -> Unit)?,
-    onCloseWithError: (String?) -> Unit
+    onCloseWithError: (String?) -> Unit,
+    isSeries: Boolean = false,
+    seasonNumbers: List<Int> = emptyList(),
+    currentSeason: Int = 1,
+    currentEpisode: Int = 1,
+    drawerSeason: Int = currentSeason,
+    drawerEpisodes: List<EpisodeItem> = emptyList(),
+    isLoadingDrawerEpisodes: Boolean = false,
+    switchingEpisodeLabel: String? = null,
+    onSelectDrawerSeason: ((Int) -> Unit)? = null,
+    onSelectEpisode: ((EpisodeItem) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val downloadManager = remember { CineVaultApplication.instance.downloadManager }
@@ -187,6 +209,8 @@ fun ExoPlayerScreen(
     val isMobile = LocalAppLayoutMode.current == AppLayoutMode.MOBILE
     var showTrackPicker by remember { mutableStateOf(false) }
     var trackPickerInitialTab by remember { mutableIntStateOf(0) }
+    var showEpisodePicker by remember { mutableStateOf(false) }
+    val canOpenEpisodePicker = isSeries && onSelectEpisode != null && (seasonNumbers.isNotEmpty() || drawerEpisodes.isNotEmpty())
 
     fun reloadWithAudioSettings(newMode: AudioDecoderMode, newPassthrough: Boolean) {
         if (newMode == engine.audioDecoderMode && newPassthrough == engine.audioPassthroughEnabled) {
@@ -209,6 +233,7 @@ fun ExoPlayerScreen(
     val playPauseFocusRequester = remember { FocusRequester() }
     val upNextPlayFocusRequester = remember { FocusRequester() }
     val audioSubsFocusRequester = remember { FocusRequester() }
+    val episodesFocusRequester = remember { FocusRequester() }
 
     LaunchedEffect(isMobile, isLandscapeLocked) {
         if (isMobile) {
@@ -270,8 +295,8 @@ fun ExoPlayerScreen(
         }
     }
 
-    LaunchedEffect(showControls, showTrackPicker, audioPlaybackError != null) {
-        if (audioPlaybackError != null || showTrackPicker) return@LaunchedEffect
+    LaunchedEffect(showControls, showTrackPicker, showEpisodePicker, audioPlaybackError != null) {
+        if (audioPlaybackError != null || showTrackPicker || showEpisodePicker) return@LaunchedEffect
         if (showControls) {
             runCatching { playPauseFocusRequester.requestFocus() }
         } else {
@@ -279,14 +304,19 @@ fun ExoPlayerScreen(
         }
     }
 
-    LaunchedEffect(nextEpCountdown != null, nextEpCancelled, showControls, showTrackPicker, audioPlaybackError != null) {
-        if (nextEpCountdown != null && nextEpisodeLabel != null && !nextEpCancelled && !showControls && !showTrackPicker && audioPlaybackError == null) {
+    LaunchedEffect(nextEpCountdown != null, nextEpCancelled, showControls, showTrackPicker, showEpisodePicker, audioPlaybackError != null) {
+        if (nextEpCountdown != null && nextEpisodeLabel != null && !nextEpCancelled && !showControls && !showTrackPicker && !showEpisodePicker && audioPlaybackError == null) {
             runCatching { upNextPlayFocusRequester.requestFocus() }
         }
     }
 
     BackHandler {
         when {
+            showEpisodePicker -> {
+                showEpisodePicker = false
+                engine.showControlsTemporarily()
+                runCatching { episodesFocusRequester.requestFocus() }
+            }
             showTrackPicker -> showTrackPicker = false
             audioPlaybackError != null -> {
                 if (engine.canDismissAudioError()) {
@@ -307,6 +337,16 @@ fun ExoPlayerScreen(
             .onPreviewKeyEvent { event ->
                 if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                 val keyCode = event.nativeKeyEvent.keyCode
+
+                if (showEpisodePicker) {
+                    if (keyCode == AndroidKeyEvent.KEYCODE_BACK) {
+                        showEpisodePicker = false
+                        engine.showControlsTemporarily()
+                        runCatching { episodesFocusRequester.requestFocus() }
+                        return@onPreviewKeyEvent true
+                    }
+                    return@onPreviewKeyEvent false
+                }
 
                 if (showTrackPicker) {
                     if (keyCode == AndroidKeyEvent.KEYCODE_BACK) {
@@ -575,7 +615,7 @@ fun ExoPlayerScreen(
 
         // Player Controls Overlay (Responsive for TV, Mobile Touch, and Mouse)
         AnimatedVisibility(
-            visible = showControls && !showTrackPicker && audioPlaybackError == null,
+            visible = showControls && !showTrackPicker && !showEpisodePicker && audioPlaybackError == null,
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier.fillMaxSize()
@@ -721,6 +761,20 @@ fun ExoPlayerScreen(
                             )
                         }
 
+                        if (canOpenEpisodePicker) {
+                            Spacer(modifier = Modifier.width(12.dp))
+                            CineTVButton(
+                                text = "Episodes",
+                                icon = Icons.Default.VideoLibrary,
+                                isPrimary = false,
+                                onClick = {
+                                    onSelectDrawerSeason?.invoke(currentSeason)
+                                    showEpisodePicker = true
+                                },
+                                modifier = Modifier.focusRequester(episodesFocusRequester)
+                            )
+                        }
+
                         Spacer(modifier = Modifier.width(12.dp))
 
                         CineTVButton(
@@ -803,6 +857,20 @@ fun ExoPlayerScreen(
                                     onClick = { engine.toggleZoomFill() }
                                 )
                             }
+                            if (canOpenEpisodePicker) {
+                                item {
+                                    CineTVButton(
+                                        text = "Episodes",
+                                        icon = Icons.Default.VideoLibrary,
+                                        isPrimary = false,
+                                        onClick = {
+                                            onSelectDrawerSeason?.invoke(currentSeason)
+                                            showEpisodePicker = true
+                                        },
+                                        modifier = Modifier.focusRequester(episodesFocusRequester)
+                                    )
+                                }
+                            }
                             item {
                                 CineTVButton(
                                     text = "Audio & Subs",
@@ -852,7 +920,7 @@ fun ExoPlayerScreen(
                 )
             }
 
-            if (nextEpCountdown != null && nextEpisodeLabel != null && !nextEpCancelled) {
+            if (nextEpCountdown != null && nextEpisodeLabel != null && !nextEpCancelled && !showEpisodePicker && !showTrackPicker) {
                 UpNextTVCard(
                     label = nextEpisodeLabel,
                     countdown = nextEpCountdown ?: 0,
@@ -868,9 +936,41 @@ fun ExoPlayerScreen(
             }
         }
 
+        // Loading indicator while switching episodes from the in-player drawer
+        if (!switchingEpisodeLabel.isNullOrBlank()) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.58f))
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(CineObsidian.copy(alpha = 0.94f))
+                        .border(1.dp, CineGold.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
+                        .padding(horizontal = 24.dp, vertical = 16.dp)
+                ) {
+                    CircularProgressIndicator(
+                        color = CineGold,
+                        strokeWidth = 3.dp,
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Text(
+                        text = switchingEpisodeLabel,
+                        color = CineTextPrimary,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+        }
+
         // Audio Playback Error Recovery Overlay
         audioPlaybackError?.let { audioErr ->
-            if (!showTrackPicker) {
+            if (!showTrackPicker && !showEpisodePicker) {
                 AudioPlaybackErrorOverlay(
                     error = audioErr,
                     currentTimeSeconds = currentTime,
@@ -914,6 +1014,34 @@ fun ExoPlayerScreen(
                         engine.showControlsTemporarily()
                         runCatching { audioSubsFocusRequester.requestFocus() }
                     }
+                }
+            )
+        }
+
+        // In-player Episodes & Seasons Drawer
+        if (showEpisodePicker && canOpenEpisodePicker) {
+            EpisodesDrawerDialog(
+                seriesTitle = title,
+                seasonNumbers = seasonNumbers.ifEmpty { listOf(maxOf(1, currentSeason)) },
+                currentSeason = currentSeason,
+                currentEpisode = currentEpisode,
+                browsingSeason = drawerSeason,
+                episodes = drawerEpisodes,
+                isLoading = isLoadingDrawerEpisodes,
+                onSelectSeason = { season -> onSelectDrawerSeason?.invoke(season) },
+                onSelectEpisode = { episode ->
+                    showEpisodePicker = false
+                    if (episode.seasonNumber != currentSeason || episode.episodeNumber != currentEpisode) {
+                        onSelectEpisode?.invoke(episode)
+                    } else {
+                        engine.showControlsTemporarily()
+                        runCatching { episodesFocusRequester.requestFocus() }
+                    }
+                },
+                onDismiss = {
+                    showEpisodePicker = false
+                    engine.showControlsTemporarily()
+                    runCatching { episodesFocusRequester.requestFocus() }
                 }
             )
         }
@@ -1709,3 +1837,325 @@ private fun AudioPlaybackErrorOverlay(
         }
     }
 }
+
+@Composable
+private fun EpisodesDrawerDialog(
+    seriesTitle: String,
+    seasonNumbers: List<Int>,
+    currentSeason: Int,
+    currentEpisode: Int,
+    browsingSeason: Int,
+    episodes: List<EpisodeItem>,
+    isLoading: Boolean,
+    onSelectSeason: (Int) -> Unit,
+    onSelectEpisode: (EpisodeItem) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val listState = rememberLazyListState()
+    val doneFocus = remember { FocusRequester() }
+    val playingFocus = remember { FocusRequester() }
+    val playingIndex = remember(episodes, currentSeason, currentEpisode) {
+        episodes.indexOfFirst { it.seasonNumber == currentSeason && it.episodeNumber == currentEpisode }
+    }
+
+    LaunchedEffect(browsingSeason, episodes.size, isLoading) {
+        if (isLoading) return@LaunchedEffect
+        if (playingIndex >= 0) {
+            listState.scrollToItem(playingIndex)
+            withFrameNanos { }
+            val focused = runCatching {
+                playingFocus.requestFocus()
+                true
+            }.getOrDefault(false)
+            if (!focused) {
+                runCatching { doneFocus.requestFocus() }
+            }
+        } else {
+            runCatching { doneFocus.requestFocus() }
+        }
+    }
+
+    BackHandler {
+        onDismiss()
+    }
+
+    BoxWithConstraints(
+        contentAlignment = Alignment.CenterEnd,
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.72f))
+            .pointerInput(Unit) { detectTapGestures { onDismiss() } }
+    ) {
+        val isNarrow = maxWidth < 600.dp
+        Column(
+            modifier = Modifier
+                .widthIn(min = 320.dp, max = 460.dp)
+                .fillMaxHeight()
+                .background(CineObsidian)
+                .border(1.dp, CineBorder)
+                .pointerInput(Unit) { detectTapGestures { } }
+                .padding(if (isNarrow) 16.dp else 24.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.VideoLibrary,
+                        contentDescription = null,
+                        tint = CineGold,
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Column {
+                        Text(
+                            text = "Episodes",
+                            color = CineTextPrimary,
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = seriesTitle,
+                            color = CineTextSecondary,
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                CineTVButton(
+                    text = "Done",
+                    isPrimary = true,
+                    onClick = onDismiss,
+                    modifier = Modifier.focusRequester(doneFocus)
+                )
+            }
+
+            if (seasonNumbers.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(14.dp))
+                CineSeasonDropdown(
+                    seasonNumbers = seasonNumbers,
+                    selectedSeason = browsingSeason,
+                    onSelectSeason = onSelectSeason,
+                    isActive = true,
+                    accentColor = CineGold
+                )
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
+
+            when {
+                isLoading -> {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                    ) {
+                        CircularProgressIndicator(
+                            color = CineGold,
+                            strokeWidth = 3.dp,
+                            modifier = Modifier.size(32.dp)
+                        )
+                    }
+                }
+                episodes.isEmpty() -> {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                    ) {
+                        Text(
+                            text = "No episodes available for Season $browsingSeason.",
+                            color = CineTextSecondary,
+                            fontSize = 14.sp
+                        )
+                    }
+                }
+                else -> {
+                    LazyColumn(
+                        state = listState,
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                    ) {
+                        itemsIndexed(
+                            items = episodes,
+                            key = { _, ep -> "drawer_ep_${ep.seasonNumber}_${ep.episodeNumber}" },
+                            contentType = { _, _ -> "drawer_episode" }
+                        ) { idx, ep ->
+                            val isPlayingNow = ep.seasonNumber == currentSeason && ep.episodeNumber == currentEpisode
+                            EpisodeDrawerRowItem(
+                                episode = ep,
+                                isPlayingNow = isPlayingNow,
+                                onClick = { onSelectEpisode(ep) },
+                                modifier = if (idx == playingIndex) Modifier.focusRequester(playingFocus) else Modifier
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun EpisodeDrawerRowItem(
+    episode: EpisodeItem,
+    isPlayingNow: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    var isFocused by remember { mutableStateOf(false) }
+    val rowShape = RoundedCornerShape(12.dp)
+    val borderColor by animateColorAsState(
+        targetValue = when {
+            isFocused -> CineGold
+            isPlayingNow -> CineGold.copy(alpha = 0.78f)
+            else -> CineBorder
+        },
+        animationSpec = tween(durationMillis = 160),
+        label = "episodeRowBorderColor"
+    )
+    val borderWidth by animateDpAsState(
+        targetValue = if (isFocused) 2.5.dp else if (isPlayingNow) 1.5.dp else 1.dp,
+        animationSpec = tween(durationMillis = 160),
+        label = "episodeRowBorderWidth"
+    )
+    val thumbUrl = remember(episode.stillPath) {
+        episode.stillPath?.takeIf { it.isNotBlank() }?.let { "https://image.tmdb.org/t/p/w300$it" }
+    }
+    val thumbRequest = remember(thumbUrl) {
+        thumbUrl?.let {
+            ImageRequest.Builder(context)
+                .data(it)
+                .size(320, 180)
+                .scale(Scale.FILL)
+                .crossfade(false)
+                .memoryCachePolicy(CachePolicy.ENABLED)
+                .diskCachePolicy(CachePolicy.ENABLED)
+                .build()
+        }
+    }
+
+    CineInteractiveSurface(
+        onClick = onClick,
+        shape = rowShape,
+        containerColor = if (isPlayingNow) CineGold.copy(alpha = 0.14f) else CineCard,
+        focusedContainerColor = if (isPlayingNow) CineGold.copy(alpha = 0.22f) else CineSurface,
+        borderWidth = borderWidth,
+        borderColor = borderColor,
+        glowColor = CineGold,
+        focusedScale = 1.02f,
+        focusedElevation = 10.dp,
+        cornerRadius = 12.dp,
+        pulseGlow = false,
+        onFocusStateChange = { isFocused = it },
+        modifier = modifier.fillMaxWidth()
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(10.dp)
+        ) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .width(106.dp)
+                    .height(60.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(CineObsidian)
+            ) {
+                if (thumbRequest != null) {
+                    val painter = rememberAsyncImagePainter(model = thumbRequest)
+                    if (painter.state is AsyncImagePainter.State.Error) {
+                        Text(
+                            text = "E${episode.episodeNumber}",
+                            color = CineTextSecondary,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    } else {
+                        Image(
+                            painter = painter,
+                            contentDescription = episode.name,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+                } else {
+                    Text(
+                        text = "E${episode.episodeNumber}",
+                        color = CineTextSecondary,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+
+                if (isPlayingNow) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .padding(4.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(CineGold)
+                            .padding(horizontal = 5.dp, vertical = 2.dp)
+                    ) {
+                        Text(
+                            text = "PLAYING",
+                            color = CineObsidian,
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.ExtraBold
+                        )
+                    }
+                }
+            }
+
+            Column(
+                verticalArrangement = Arrangement.spacedBy(3.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                Text(
+                    text = "${episode.episodeNumber}. ${episode.name}",
+                    color = if (isPlayingNow) CineGold else CineTextPrimary,
+                    fontSize = 14.sp,
+                    fontWeight = if (isPlayingNow) FontWeight.Bold else FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (episode.formattedRuntime.isNotEmpty()) {
+                    Text(
+                        text = episode.formattedRuntime,
+                        color = CineTextSecondary,
+                        fontSize = 11.sp,
+                        maxLines = 1
+                    )
+                }
+                if (!episode.overview.isNullOrBlank()) {
+                    Text(
+                        text = episode.overview,
+                        color = CineTextSecondary,
+                        fontSize = 12.sp,
+                        lineHeight = 16.sp,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+    }
+}
+

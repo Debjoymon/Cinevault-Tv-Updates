@@ -5,10 +5,13 @@ import android.net.Uri
 import androidx.annotation.OptIn
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.common.util.Util
 import androidx.media3.database.StandaloneDatabaseProvider
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.cache.CacheDataSink
 import androidx.media3.datasource.cache.CacheDataSource
+import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
 import androidx.media3.datasource.cache.NoOpCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
 import androidx.media3.datasource.okhttp.OkHttpDataSource
@@ -31,7 +34,10 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import okhttp3.ConnectionPool
+import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
+import okhttp3.Protocol
 import java.io.File
 import java.security.MessageDigest
 import java.util.concurrent.Executors
@@ -67,22 +73,51 @@ class OfflineDownloadManager(
     @Volatile
     private var isMedia3Initialized = false
 
-    private val httpClient: OkHttpClient by lazy {
+    private val mediaUserAgent: String by lazy {
+        Util.getUserAgent(appContext, "CineVaultTV")
+    }
+
+    // Dedicated HTTP/1.1 pool for streaming playback so large progressive/HLS streams
+    // are not throttled by OkHttp HTTP/2 flow-control windows or blocked by images/API/downloads.
+    private fun buildMediaHttpClient(connectTimeoutSec: Long, readTimeoutSec: Long): OkHttpClient =
         baseClientProvider().newBuilder()
-            .connectTimeout(20, TimeUnit.SECONDS)
-            .readTimeout(30, TimeUnit.SECONDS)
+            .dispatcher(
+                Dispatcher().apply {
+                    maxRequests = 64
+                    maxRequestsPerHost = 16
+                }
+            )
+            .connectionPool(ConnectionPool(8, 2, TimeUnit.MINUTES))
+            .protocols(listOf(Protocol.HTTP_1_1))
+            .cache(null)
+            .retryOnConnectionFailure(true)
+            .connectTimeout(connectTimeoutSec, TimeUnit.SECONDS)
+            .readTimeout(readTimeoutSec, TimeUnit.SECONDS)
+            .writeTimeout(15, TimeUnit.SECONDS)
             .followRedirects(true)
             .followSslRedirects(true)
             .build()
+
+    private val streamHttpClient: OkHttpClient by lazy {
+        buildMediaHttpClient(connectTimeoutSec = 15, readTimeoutSec = 30)
     }
 
-    private val okHttpDataSourceFactory by lazy {
-        OkHttpDataSource.Factory(httpClient)
-            .setUserAgent("CineVaultTV/1.0 (AndroidTV; ExoPlayer)")
+    private val downloadHttpClient: OkHttpClient by lazy {
+        buildMediaHttpClient(connectTimeoutSec = 20, readTimeoutSec = 30)
+    }
+
+    private val streamUpstreamDataSourceFactory: DataSource.Factory by lazy {
+        DefaultDataSource.Factory(
+            appContext,
+            OkHttpDataSource.Factory(streamHttpClient).setUserAgent(mediaUserAgent)
+        )
     }
 
     private val upstreamDataSourceFactory: DataSource.Factory by lazy {
-        DefaultDataSource.Factory(appContext, okHttpDataSourceFactory)
+        DefaultDataSource.Factory(
+            appContext,
+            OkHttpDataSource.Factory(downloadHttpClient).setUserAgent(mediaUserAgent)
+        )
     }
 
     private val databaseProvider by lazy { StandaloneDatabaseProvider(appContext) }
@@ -91,6 +126,25 @@ class OfflineDownloadManager(
         val dir = File(appContext.filesDir, "media3_offline_cache")
         if (!dir.exists()) dir.mkdirs()
         SimpleCache(dir, NoOpCacheEvictor(), databaseProvider)
+    }
+
+    private val streamingCacheDir: File by lazy {
+        File(appContext.cacheDir, "media3_stream_cache").apply {
+            if (!exists()) mkdirs()
+        }
+    }
+
+    // Separate LRU-evicted cache in cacheDir so streaming chunks reduce rebuffering
+    // without evicting explicit offline downloads stored in downloadCache.
+    val streamingCache: SimpleCache by lazy {
+        val dir = streamingCacheDir
+        val usable = runCatching { dir.usableSpace }.getOrDefault(0L)
+        val maxBytes = if (usable > 0L) {
+            (usable / 6L).coerceIn(MIN_STREAM_CACHE_MAX_BYTES, DEFAULT_STREAM_CACHE_MAX_BYTES)
+        } else {
+            DEFAULT_STREAM_CACHE_MAX_BYTES
+        }
+        SimpleCache(dir, LeastRecentlyUsedCacheEvictor(maxBytes), databaseProvider)
     }
 
     val media3DownloadManager: DownloadManager by lazy {
@@ -126,16 +180,35 @@ class OfflineDownloadManager(
         reconcilePersistedWithMedia3()
     }
 
-    fun buildPlaybackDataSourceFactory(): DataSource.Factory {
-        val hasCompleted = _downloads.value.any { it.state == OfflineDownloadState.COMPLETED }
-        if (!hasCompleted && !isMedia3Initialized) {
-            return upstreamDataSourceFactory
-        }
-        return CacheDataSource.Factory()
-            .setCache(downloadCache)
-            .setUpstreamDataSourceFactory(upstreamDataSourceFactory)
-            .setCacheWriteDataSinkFactory(null)
+    fun buildPlaybackDataSourceFactory(): DataSource.Factory = DataSource.Factory {
+        val cache = streamingCache
+        val usable = runCatching { streamingCacheDir.usableSpace }.getOrDefault(0L)
+        val allowWrites = usable <= 0L || usable >= MIN_FREE_SPACE_FOR_WRITES_BYTES
+        val streamCacheFactory = CacheDataSource.Factory()
+            .setCache(cache)
+            .setUpstreamDataSourceFactory(streamUpstreamDataSourceFactory)
+            .setCacheWriteDataSinkFactory(
+                if (allowWrites) {
+                    CacheDataSink.Factory()
+                        .setCache(cache)
+                        .setFragmentSize(STREAM_CACHE_FRAGMENT_BYTES)
+                } else {
+                    null
+                }
+            )
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+
+        val hasCompleted = _downloads.value.any { it.state == OfflineDownloadState.COMPLETED }
+        if (hasCompleted) {
+            CacheDataSource.Factory()
+                .setCache(downloadCache)
+                .setUpstreamDataSourceFactory(streamCacheFactory)
+                .setCacheWriteDataSinkFactory(null)
+                .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+                .createDataSource()
+        } else {
+            streamCacheFactory.createDataSource()
+        }
     }
 
     fun downloadKey(
@@ -327,5 +400,12 @@ class OfflineDownloadManager(
         ioScope.launch {
             prefs.edit().putString(storageKey, json.encodeToString(snapshot)).apply()
         }
+    }
+
+    companion object {
+        private const val MIN_STREAM_CACHE_MAX_BYTES = 64L * 1024L * 1024L
+        private const val DEFAULT_STREAM_CACHE_MAX_BYTES = 512L * 1024L * 1024L
+        private const val MIN_FREE_SPACE_FOR_WRITES_BYTES = 128L * 1024L * 1024L
+        private const val STREAM_CACHE_FRAGMENT_BYTES = 2L * 1024L * 1024L
     }
 }

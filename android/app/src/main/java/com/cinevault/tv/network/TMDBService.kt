@@ -34,6 +34,8 @@ import okhttp3.Request
 import java.io.File
 import java.io.IOException
 import java.security.MessageDigest
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 
@@ -122,6 +124,7 @@ class TMDBService(
     private val imdbIdCache = LruCache<String, String>(120)
     private val videosCache = LruCache<String, List<VideoItem>>(80)
     private val quickEnrichmentCache = LruCache<String, QuickCardEnrichment>(100)
+    private val discoverCache = LruCache<String, List<MediaItem>>(40)
 
     fun currentCachedHomeFeed(): HomeFeed? =
         if (cachedHomeFeedKey == effectiveKey) cachedHomeFeed else null
@@ -200,6 +203,7 @@ class TMDBService(
         imdbIdCache.evictAll()
         videosCache.evictAll()
         quickEnrichmentCache.evictAll()
+        discoverCache.evictAll()
         _userApiKey.value = trimmed
     }
 
@@ -599,6 +603,116 @@ class TMDBService(
             return tagMediaType(tmdbGet<PagedMedia>("/tv/popular", mapOf("page" to "1")).results, "tv")
         }
         return emptyList()
+    }
+
+    /**
+     * Discovers movies and/or TV series filtered by original language and genre/mood IDs.
+     * Supports "popular", "top_rated", and "newest" sorting with in-memory LRU caching.
+     */
+    suspend fun discover(
+        mediaType: String = "all",
+        languageCode: String? = null,
+        movieGenreIds: String? = null,
+        tvGenreIds: String? = null,
+        sortMode: String = "popular",
+        page: Int = 1
+    ): List<MediaItem> {
+        val normalizedType = when (mediaType) {
+            "movie", "tv" -> mediaType
+            else -> "all"
+        }
+        val lang = languageCode?.trim()?.lowercase(Locale.US)?.takeIf { it.isNotEmpty() }
+        val mGenres = movieGenreIds?.trim()?.takeIf { it.isNotEmpty() }
+        val tGenres = tvGenreIds?.trim()?.takeIf { it.isNotEmpty() }
+        val safePage = page.coerceAtLeast(1)
+        val cacheKey = "$normalizedType|${lang.orEmpty()}|${mGenres.orEmpty()}|${tGenres.orEmpty()}|$sortMode|$safePage"
+        discoverCache.get(cacheKey)?.let { return it }
+
+        val today = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+        val minVotes = if (lang != null && lang != "en") "30" else "100"
+
+        suspend fun fetchFor(type: String): List<MediaItem> {
+            val isTv = type == "tv"
+            val params = LinkedHashMap<String, String>()
+            params["include_adult"] = "false"
+            params["page"] = safePage.toString()
+            when (sortMode) {
+                "top_rated" -> {
+                    params["sort_by"] = "vote_average.desc"
+                    params["vote_count.gte"] = minVotes
+                }
+                "newest" -> {
+                    params["sort_by"] = if (isTv) "first_air_date.desc" else "primary_release_date.desc"
+                    params[if (isTv) "first_air_date.lte" else "primary_release_date.lte"] = today
+                    params["vote_count.gte"] = if (lang != null && lang != "en") "5" else "15"
+                }
+                else -> {
+                    params["sort_by"] = "popularity.desc"
+                }
+            }
+            if (lang != null) {
+                params["with_original_language"] = lang
+            }
+            val genreParam = if (isTv) tGenres else mGenres
+            if (genreParam != null) {
+                params["with_genres"] = genreParam
+            }
+            val res = tmdbGet<PagedMedia>("/discover/$type", params)
+            return tagMediaType(res.results, type).filter { !it.posterPath.isNullOrBlank() }
+        }
+
+        val combined = when (normalizedType) {
+            "movie" -> fetchFor("movie")
+            "tv" -> fetchFor("tv")
+            else -> coroutineScope {
+                val moviesDef = async {
+                    try {
+                        Result.success(fetchFor("movie"))
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Result.failure(e)
+                    }
+                }
+                val tvDef = async {
+                    try {
+                        Result.success(fetchFor("tv"))
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Result.failure(e)
+                    }
+                }
+                val moviesRes = moviesDef.await()
+                val tvRes = tvDef.await()
+                if (moviesRes.isFailure && tvRes.isFailure) {
+                    throw (moviesRes.exceptionOrNull() ?: tvRes.exceptionOrNull()!!)
+                }
+                val movies = moviesRes.getOrDefault(emptyList())
+                val shows = tvRes.getOrDefault(emptyList())
+                if (movies.isEmpty() && shows.isEmpty()) {
+                    return@coroutineScope emptyList()
+                }
+                when (sortMode) {
+                    "top_rated" -> (movies + shows).sortedByDescending { it.voteAverage ?: 0.0 }
+                    "newest" -> (movies + shows).sortedByDescending { it.releaseDate ?: it.firstAirDate ?: "" }
+                    else -> {
+                        val interleaved = ArrayList<MediaItem>(movies.size + shows.size)
+                        val maxLen = maxOf(movies.size, shows.size)
+                        for (i in 0 until maxLen) {
+                            if (i < movies.size) interleaved.add(movies[i])
+                            if (i < shows.size) interleaved.add(shows[i])
+                        }
+                        interleaved
+                    }
+                }.distinctBy { "${it.mediaType ?: "m"}:${it.id}" }
+            }
+        }
+
+        if (combined.isNotEmpty()) {
+            discoverCache.put(cacheKey, combined)
+        }
+        return combined
     }
 
     suspend fun fetchMovieDetail(id: Int): MovieDetailBundle {

@@ -1,5 +1,6 @@
 package com.cinevault.tv.player
 
+import android.app.ActivityManager
 import android.content.Context
 import android.net.Uri
 import androidx.annotation.OptIn
@@ -25,6 +26,7 @@ import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
+import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.session.MediaSession
 import com.cinevault.tv.model.SubtitleTrackItem
 import kotlinx.coroutines.CoroutineScope
@@ -87,7 +89,13 @@ class CineVaultExoEngine(
 
     private var currentStreamUrl: String = streamUrl
     private var attachedExternalSubtitle: SubtitleTrackItem? = initialSelectedExternalSubtitle
-    private val requestedStartPositionMs: Long = initialStartPositionMs?.coerceAtLeast(0L) ?: 0L
+    private val requestedStartPositionMs: Long = when {
+        initialStartPositionMs != null -> initialStartPositionMs.coerceAtLeast(0L)
+        resumeTimeSeconds != null && resumeTimeSeconds > 1.0 -> (resumeTimeSeconds * 1000.0).toLong()
+        else -> 0L
+    }
+    private val shouldShowResumeBanner: Boolean =
+        initialStartPositionMs == null && (resumeTimeSeconds ?: 0.0) > 5.0
     private var preservedPositionMs: Long = requestedStartPositionMs
     private var wasPlayingBeforeAudioError: Boolean = initialPlayWhenReady
 
@@ -100,13 +108,7 @@ class CineVaultExoEngine(
     private val _isBuffering = MutableStateFlow(true)
     val isBuffering: StateFlow<Boolean> = _isBuffering.asStateFlow()
 
-    private val _currentTimeSeconds = MutableStateFlow(
-        if (initialStartPositionMs != null) {
-            requestedStartPositionMs / 1000.0
-        } else {
-            resumeTimeSeconds?.takeIf { it > 1.0 } ?: 0.0
-        }
-    )
+    private val _currentTimeSeconds = MutableStateFlow(requestedStartPositionMs / 1000.0)
     val currentTimeSeconds: StateFlow<Double> = _currentTimeSeconds.asStateFlow()
 
     private val _durationSeconds = MutableStateFlow(0.0)
@@ -161,7 +163,7 @@ class CineVaultExoEngine(
     val audioPlaybackError: StateFlow<AudioPlaybackError?> = _audioPlaybackError.asStateFlow()
 
     private var activeAudioDecoderName: String? = null
-    private var didSeekInitialResume = initialStartPositionMs != null
+    private var didShowResumeBanner = !shouldShowResumeBanner
     private var introDismissed = false
     private var lastSavedProgressTime = -100.0
     private var isReleased = false
@@ -211,12 +213,31 @@ class CineVaultExoEngine(
             )
         }
 
+        val activityManager = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+        val isLowRam = activityManager?.isLowRamDevice == true
+        val maxHeapBytes = Runtime.getRuntime().maxMemory()
+        // Media3's default video buffer caps at ~13 MB (only 1.5–6s on 1080p/4K streams).
+        // Scale buffer size to device heap so playback builds a smooth cushion without risking OOM.
+        val targetBufferBytes = if (isLowRam) {
+            24 * 1024 * 1024
+        } else {
+            (maxHeapBytes / 5L).coerceIn(36L * 1024L * 1024L, 96L * 1024L * 1024L).toInt()
+        }
         val loadControl = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(15_000, 50_000, 2_500, 5_000)
+            .setBufferDurationsMs(
+                if (isLowRam) 20_000 else 30_000,
+                if (isLowRam) 60_000 else 90_000,
+                2_000,
+                if (isLowRam) 4_000 else 5_000
+            )
+            .setTargetBufferBytes(targetBufferBytes)
+            .setPrioritizeTimeOverSizeThresholds(false)
+            .setBackBuffer(if (isLowRam) 10_000 else 15_000, true)
             .build()
 
         val dataSourceFactory = downloadManager.buildPlaybackDataSourceFactory()
         val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory)
+            .setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(6))
 
         val audioAttributes = AudioAttributes.Builder()
             .setUsage(C.USAGE_MEDIA)
@@ -289,7 +310,7 @@ class CineVaultExoEngine(
                         _isBuffering.value = false
                         _audioPlaybackError.value = null
                         updatePositionAndDuration()
-                        attemptInitialResumeIfNeeded()
+                        showInitialResumeBannerIfNeeded()
                         refreshTracks(exoPlayer.currentTracks)
                     }
                     Player.STATE_ENDED -> {
@@ -494,14 +515,10 @@ class CineVaultExoEngine(
         exoPlayer.prepare()
     }
 
-    private fun attemptInitialResumeIfNeeded() {
-        if (didSeekInitialResume) return
+    private fun showInitialResumeBannerIfNeeded() {
+        if (didShowResumeBanner) return
         val resume = resumeTimeSeconds ?: return
-        val dur = _durationSeconds.value
-        if (resume <= 1.0 || dur <= 10.0) return
-        didSeekInitialResume = true
-        if (resume >= dur - 8.0) return
-        seekToSeconds(resume, revealControls = false)
+        didShowResumeBanner = true
         if (resume > 5.0) {
             showStatusBanner("Resumed from ${formatMediaTime(resume)}")
         }

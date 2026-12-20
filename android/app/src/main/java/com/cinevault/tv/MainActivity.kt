@@ -43,6 +43,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.Search
@@ -92,6 +93,7 @@ import com.cinevault.tv.model.MediaItem
 import com.cinevault.tv.model.WatchTarget
 import com.cinevault.tv.player.TrailerPreviewPlayerHolder
 import com.cinevault.tv.ui.components.CineInteractiveSurface
+import com.cinevault.tv.ui.screens.BrowseScreen
 import com.cinevault.tv.ui.screens.DetailScreen
 import com.cinevault.tv.ui.screens.HomeScreen
 import com.cinevault.tv.ui.screens.LayoutChooserScreen
@@ -122,6 +124,7 @@ enum class TopTab(val label: String, val icon: ImageVector) {
     HOME("Home", Icons.Default.Home),
     SHOWS("Shows", Icons.Default.Tv),
     MOVIES("Movies", Icons.Default.Movie),
+    BROWSE("Browse", Icons.Default.Explore),
     LIBRARY("My List", Icons.Default.Bookmark),
     SETTINGS("Settings", Icons.Default.Settings)
 }
@@ -215,6 +218,7 @@ fun CineVaultTVRoot(
 
     var activeTab by remember { mutableStateOf(TopTab.HOME) }
     var homeFocusTrigger by remember { mutableIntStateOf(0) }
+    var browseFocusTrigger by remember { mutableIntStateOf(0) }
     var hasHomeRows by remember { mutableStateOf(false) }
     val navTabFocusRequesters = remember { TopTab.entries.associateWith { FocusRequester() } }
     val attachedNavTabs = remember { mutableSetOf<TopTab>() }
@@ -371,6 +375,10 @@ fun CineVaultTVRoot(
                                     homeFocusTrigger++
                                     return true
                                 }
+                                if (activeTab == TopTab.BROWSE) {
+                                    browseFocusTrigger++
+                                    return true
+                                }
                                 return false
                             }
 
@@ -389,6 +397,11 @@ fun CineVaultTVRoot(
                                         sharedTrailerPlayerHolder = sharedTrailerPlayerHolder,
                                         isRouteActive = isRouteActive
                                     )
+                                    TopTab.BROWSE -> BrowseScreen(
+                                        onOpenDetail = ::openDetail,
+                                        onMoveToTopNav = ::requestTopNavFocus,
+                                        focusContentTrigger = browseFocusTrigger
+                                    )
                                     TopTab.SEARCH -> SearchScreen(
                                         onOpenDetail = ::openDetail,
                                         onOpenPerson = { navigate(TVRoute.Person(it)) }
@@ -402,7 +415,7 @@ fun CineVaultTVRoot(
 
                             if (chosenMode == AppLayoutMode.MOBILE) {
                                 val mobileTabs = remember {
-                                    listOf(TopTab.HOME, TopTab.SEARCH, TopTab.LIBRARY, TopTab.SETTINGS)
+                                    listOf(TopTab.HOME, TopTab.BROWSE, TopTab.SEARCH, TopTab.LIBRARY, TopTab.SETTINGS)
                                 }
                                 Column(modifier = Modifier.fillMaxSize()) {
                                     Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
@@ -715,7 +728,7 @@ private fun CineTopNavBarTV(
     val settingsRequester = tabFocusRequesters.getValue(TopTab.SETTINGS)
     val searchRequester = tabFocusRequesters.getValue(TopTab.SEARCH)
     val textTabs = remember {
-        listOf(TopTab.HOME, TopTab.SHOWS, TopTab.MOVIES, TopTab.LIBRARY)
+        listOf(TopTab.HOME, TopTab.SHOWS, TopTab.MOVIES, TopTab.BROWSE, TopTab.LIBRARY)
     }
 
     Box(

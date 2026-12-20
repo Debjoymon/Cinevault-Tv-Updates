@@ -11,6 +11,9 @@ import com.cinevault.tv.network.HomeFeed
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -32,7 +35,8 @@ data class HomeRow(
     val id: String,
     val title: String,
     val items: List<MediaItem>,
-    val isContinueWatching: Boolean = false
+    val isContinueWatching: Boolean = false,
+    val isRanked: Boolean = false
 )
 
 @Immutable
@@ -57,13 +61,16 @@ class HomeViewModel : ViewModel() {
     private val _isFromCache = MutableStateFlow(false)
     private val _errorMessage = MutableStateFlow<String?>(null)
     private val _category = MutableStateFlow(HomeCategory.HOME)
+    private val _personalizedRecs = MutableStateFlow<Map<String, List<MediaItem>>>(emptyMap())
 
     private val _pendingFocusRestoreKey = MutableStateFlow<String?>(null)
     val pendingFocusRestoreKey: StateFlow<String?> = _pendingFocusRestoreKey.asStateFlow()
 
     private var lastLoadedApiKey: String? = null
+    private var lastFetchedRecSeedKeys: List<String> = emptyList()
     private var loadJob: Job? = null
     private var remainingJob: Job? = null
+    private var personalizedJob: Job? = null
     private var remainingPending = false
     private var remainingPriority = "home"
     private var remainingBypassHttpCache = false
@@ -77,12 +84,21 @@ class HomeViewModel : ViewModel() {
         val category: HomeCategory
     )
 
+    private data class RecSeed(
+        val key: String,
+        val id: Int,
+        val mediaType: MediaType,
+        val title: String,
+        val isLikedOnly: Boolean
+    )
+
     private data class LibrarySignals(
         val watchlistItems: List<MediaItem>,
         val recentItems: List<MediaItem>,
         val continueWatching: List<PlaybackProgressItem>,
         val progressByKey: Map<String, PlaybackProgressItem>,
-        val dismissedIds: Set<String>
+        val dismissedIds: Set<String>,
+        val recSeeds: List<RecSeed>
     )
 
     private val feedDataFlow = combine(
@@ -110,23 +126,58 @@ class HomeViewModel : ViewModel() {
         val recent = recentHistory
             .map { it.toMediaItem() }
             .filterNot { dismissedIds.contains(store.keyFor(it)) }
+
+        val seedMap = LinkedHashMap<String, RecSeed>()
+        fun addSeed(item: MediaItem, isLikedOnly: Boolean) {
+            val type = item.resolvedMediaType
+            if (type == MediaType.PERSON || item.id <= 0) return
+            val title = item.displayTitle.trim()
+            if (title.isEmpty()) return
+            val key = "${type.rawValue}:${item.id}"
+            if (!seedMap.containsKey(key)) {
+                seedMap[key] = RecSeed(
+                    key = key,
+                    id = item.id,
+                    mediaType = type,
+                    title = title,
+                    isLikedOnly = isLikedOnly
+                )
+            }
+        }
+        // Prioritize recently watched/in-progress titles, then completed watched, then liked titles.
+        continueWatching.take(4).forEach { addSeed(it.toMediaItem(), isLikedOnly = false) }
+        entries.values
+            .asSequence()
+            .filter { it.isWatched }
+            .sortedByDescending { it.updatedAtMillis }
+            .take(4)
+            .forEach { addSeed(it.toMediaItem(), isLikedOnly = false) }
+        entries.values
+            .asSequence()
+            .filter { it.isFavorite }
+            .sortedByDescending { it.updatedAtMillis }
+            .take(4)
+            .forEach { addSeed(it.toMediaItem(), isLikedOnly = true) }
+
         LibrarySignals(
             watchlistItems = watchlist,
             recentItems = recent,
             continueWatching = continueWatching,
             progressByKey = continueWatching.associateBy { "${it.resolvedMediaType.rawValue}:${it.tmdbId}" },
-            dismissedIds = dismissedIds
+            dismissedIds = dismissedIds,
+            recSeeds = seedMap.values.take(6)
         )
     }
 
     val uiState: StateFlow<HomeUiState> = combine(
         feedDataFlow,
-        librarySignalsFlow
-    ) { feedState, signals ->
+        librarySignalsFlow,
+        _personalizedRecs
+    ) { feedState, signals, personalizedRecs ->
         val feed = feedState.feed
         val category = feedState.category
         val rows = if (feed != null) {
-            buildCategoryRows(category, feed, signals)
+            buildCategoryRows(category, feed, signals, personalizedRecs)
         } else {
             emptyList()
         }
@@ -161,9 +212,70 @@ class HomeViewModel : ViewModel() {
                     lastLoadedApiKey = key
                     if (keyChanged) {
                         hasNetworkRefreshCompleted = false
+                        lastFetchedRecSeedKeys = emptyList()
+                        _personalizedRecs.value = emptyMap()
                     }
                     loadFeed(forceRefresh = keyChanged)
                 }
+            }
+        }
+        viewModelScope.launch {
+            librarySignalsFlow.collect { signals ->
+                refreshPersonalizedRecommendations(signals.recSeeds)
+            }
+        }
+    }
+
+    private fun refreshPersonalizedRecommendations(seeds: List<RecSeed>) {
+        if (!tmdb.hasKey || seeds.isEmpty()) return
+        val seedKeys = seeds.map { it.key }
+        if (seedKeys == lastFetchedRecSeedKeys && seeds.all { _personalizedRecs.value.containsKey(it.key) }) {
+            return
+        }
+        lastFetchedRecSeedKeys = seedKeys
+
+        val immediate = LinkedHashMap<String, List<MediaItem>>(_personalizedRecs.value)
+        val missing = mutableListOf<RecSeed>()
+        for (seed in seeds) {
+            val cached = tmdb.cachedRecommendations(seed.id, seed.mediaType)
+            if (cached != null) {
+                immediate[seed.key] = cached
+            } else if (!immediate.containsKey(seed.key)) {
+                missing.add(seed)
+            }
+        }
+        if (immediate.size != _personalizedRecs.value.size) {
+            _personalizedRecs.value = immediate
+        }
+        if (missing.isEmpty()) return
+
+        personalizedJob?.cancel()
+        personalizedJob = viewModelScope.launch {
+            delay(600L)
+            val fetched = try {
+                coroutineScope {
+                    missing.map { seed ->
+                        async(Dispatchers.IO) {
+                            val list = runCatching {
+                                tmdb.fetchRecommendations(seed.id, seed.mediaType)
+                            }.getOrDefault(emptyList())
+                            seed.key to list
+                        }
+                    }.awaitAll()
+                }
+            } catch (e: CancellationException) {
+                throw e
+            }
+            val next = LinkedHashMap<String, List<MediaItem>>(_personalizedRecs.value)
+            var changed = false
+            for ((key, list) in fetched) {
+                if (list.isNotEmpty() || !next.containsKey(key)) {
+                    next[key] = list
+                    changed = true
+                }
+            }
+            if (changed) {
+                _personalizedRecs.value = next
             }
         }
     }
@@ -276,7 +388,8 @@ class HomeViewModel : ViewModel() {
     private fun buildCategoryRows(
         category: HomeCategory,
         feed: HomeFeed,
-        signals: LibrarySignals
+        signals: LibrarySignals,
+        personalizedRecs: Map<String, List<MediaItem>>
     ): List<HomeRow> = buildList {
         val prefix = category.name.lowercase()
         val dismissed = signals.dismissedIds
@@ -292,24 +405,74 @@ class HomeViewModel : ViewModel() {
             title: String,
             source: List<MediaItem>,
             isContinueWatching: Boolean = false,
+            isRanked: Boolean = false,
+            maxItems: Int? = null,
             skipDismissed: Boolean = false
         ) {
-            val cleaned = source
+            var seq = source
                 .asSequence()
                 .filter { matchesCategory(it.resolvedMediaType) }
                 .filter { skipDismissed || !dismissed.contains(store.keyFor(it)) }
                 .distinctBy { "${it.resolvedMediaType.rawValue}:${it.id}" }
-                .toList()
+            if (maxItems != null) {
+                seq = seq.take(maxItems)
+            }
+            val cleaned = seq.toList()
             if (cleaned.isNotEmpty()) {
                 add(
                     HomeRow(
                         id = "${prefix}_$slug",
                         title = title,
                         items = cleaned,
-                        isContinueWatching = isContinueWatching
+                        isContinueWatching = isContinueWatching,
+                        isRanked = isRanked
                     )
                 )
             }
+        }
+
+        fun addPersonalizedRows(maxRows: Int = 2) {
+            val matchingSeeds = signals.recSeeds.filter { matchesCategory(it.mediaType) }
+            // Mix up to one watched and one liked seed on Home when both exist.
+            val orderedSeeds = buildList {
+                if (category == HomeCategory.HOME) {
+                    matchingSeeds.firstOrNull { !it.isLikedOnly }?.let(::add)
+                    matchingSeeds.firstOrNull { it.isLikedOnly }?.let(::add)
+                }
+                for (seed in matchingSeeds) {
+                    if (none { it.key == seed.key }) add(seed)
+                }
+            }
+            var added = 0
+            for (seed in orderedSeeds) {
+                if (added >= maxRows) break
+                val recs = personalizedRecs[seed.key]
+                    ?.filter { it.id != seed.id && matchesCategory(it.resolvedMediaType) }
+                    .orEmpty()
+                if (recs.size >= 3) {
+                    val label = if (seed.isLikedOnly) {
+                        "Because you liked ${seed.title}"
+                    } else {
+                        "Because you watched ${seed.title}"
+                    }
+                    addRow(
+                        slug = "because_${seed.mediaType.rawValue}_${seed.id}",
+                        title = label,
+                        source = recs
+                    )
+                    added++
+                }
+            }
+        }
+
+        fun remainingAfterTop10(source: List<MediaItem>): List<MediaItem> {
+            val cleaned = source
+                .asSequence()
+                .filter { matchesCategory(it.resolvedMediaType) }
+                .filter { !dismissed.contains(store.keyFor(it)) }
+                .distinctBy { "${it.resolvedMediaType.rawValue}:${it.id}" }
+                .toList()
+            return cleaned.drop(10).ifEmpty { cleaned }
         }
 
         val cwItems = signals.continueWatching
@@ -320,7 +483,9 @@ class HomeViewModel : ViewModel() {
 
         when (category) {
             HomeCategory.HOME -> {
-                addRow("trending", "Trending Now", feed.trending)
+                addRow("top10_today", "Top 10 Today", feed.trending, isRanked = true, maxItems = 10)
+                addPersonalizedRows(maxRows = 2)
+                addRow("trending", "Trending Now", remainingAfterTop10(feed.trending))
                 addRow("popular_movies", "Popular Movies", feed.popularMovies)
                 addRow("popular_tv", "Popular TV Shows", feed.popularTV)
                 addRow("comedy_movies", "Comedy Movies", feed.comedyMovies)
@@ -339,7 +504,9 @@ class HomeViewModel : ViewModel() {
                 val trendingShows = feed.trendingTV.ifEmpty {
                     feed.trending.filter { it.resolvedMediaType == MediaType.TV }
                 }
-                addRow("trending_tv", "Trending TV Shows", trendingShows)
+                addRow("top10_shows", "Top 10 Shows Today", trendingShows, isRanked = true, maxItems = 10)
+                addPersonalizedRows(maxRows = 2)
+                addRow("trending_tv", "Trending TV Shows", remainingAfterTop10(trendingShows))
                 addRow("popular_tv", "Popular TV Shows", feed.popularTV)
                 addRow("tv_dramas", "TV Dramas", feed.dramaTV)
                 addRow("tv_comedies", "TV Comedies", feed.comedyTV)
@@ -349,7 +516,9 @@ class HomeViewModel : ViewModel() {
             }
             HomeCategory.MOVIES -> {
                 val trendingMovies = feed.trending.filter { it.resolvedMediaType == MediaType.MOVIE }
-                addRow("trending_movies", "Trending Movies", trendingMovies)
+                addRow("top10_movies", "Top 10 Movies Today", trendingMovies, isRanked = true, maxItems = 10)
+                addPersonalizedRows(maxRows = 2)
+                addRow("trending_movies", "Trending Movies", remainingAfterTop10(trendingMovies))
                 addRow("now_playing", "Now Playing in Theaters", feed.nowPlaying)
                 addRow("popular_movies", "Popular Movies", feed.popularMovies)
                 addRow("action_movies", "Action & Adrenaline", feed.actionMovies)

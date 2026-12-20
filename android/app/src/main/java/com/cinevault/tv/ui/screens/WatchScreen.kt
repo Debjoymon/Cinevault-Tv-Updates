@@ -68,6 +68,7 @@ import com.cinevault.tv.model.WatchTarget
 import com.cinevault.tv.network.AddonService
 import com.cinevault.tv.ui.components.CineChip
 import com.cinevault.tv.ui.components.CineInteractiveSurface
+import com.cinevault.tv.ui.components.CineSeasonDropdown
 import com.cinevault.tv.ui.components.CineTVButton
 import com.cinevault.tv.ui.components.CineTVIconButton
 import com.cinevault.tv.ui.player.ExoPlayerScreen
@@ -81,6 +82,7 @@ import com.cinevault.tv.ui.theme.CineTextPrimary
 import com.cinevault.tv.ui.theme.CineTextSecondary
 import com.cinevault.tv.ui.theme.LocalAppLayoutMode
 import com.cinevault.tv.util.PosterColorExtractor
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -123,6 +125,11 @@ fun WatchScreen(
     var playbackError by remember { mutableStateOf<String?>(null) }
     var didAutoLaunchInitial by remember(target.id) { mutableStateOf(false) }
     var palette by remember(target.id) { mutableStateOf<PosterGradientPalette?>(null) }
+    var drawerSeason by remember(target.id) { mutableIntStateOf(target.season ?: 1) }
+    var drawerEpisodes by remember(target.id) { mutableStateOf<List<EpisodeItem>>(emptyList()) }
+    var isLoadingDrawerEpisodes by remember(target.id) { mutableStateOf(false) }
+    var switchingEpisodeLabel by remember(target.id) { mutableStateOf<String?>(null) }
+    var drawerLoadJob by remember(target.id) { mutableStateOf<Job?>(null) }
 
     fun resolutionRank(res: String?): Int = when (res) {
         "4K" -> 0
@@ -232,6 +239,10 @@ fun WatchScreen(
 
     if (showPlayer && activeStream != null) {
         val stream = activeStream!!
+        val seasonNumsForPlayer = remember(loadedSeasons, selectedSeason) {
+            loadedSeasons.map { it.seasonNumber }.filter { it > 0 }.distinct().sorted()
+                .ifEmpty { (1..maxOf(1, selectedSeason)).toList() }
+        }
         ExoPlayerScreen(
             streamUrl = stream.url,
             title = target.title,
@@ -239,6 +250,81 @@ fun WatchScreen(
             resumeTimeSeconds = resumeSecondsForPlayer,
             nextEpisodeLabel = nextEpisodeCandidate?.third,
             externalSubtitles = subtitles,
+            isSeries = target.mediaType == MediaType.TV,
+            seasonNumbers = seasonNumsForPlayer,
+            currentSeason = selectedSeason,
+            currentEpisode = selectedEpisode,
+            drawerSeason = drawerSeason,
+            drawerEpisodes = if (drawerSeason == selectedSeason && drawerEpisodes.isEmpty()) episodes else drawerEpisodes,
+            isLoadingDrawerEpisodes = isLoadingDrawerEpisodes,
+            switchingEpisodeLabel = switchingEpisodeLabel,
+            onSelectDrawerSeason = { s ->
+                drawerSeason = s
+                drawerLoadJob?.cancel()
+                if (s == selectedSeason && episodes.isNotEmpty()) {
+                    drawerEpisodes = episodes
+                    isLoadingDrawerEpisodes = false
+                } else {
+                    isLoadingDrawerEpisodes = true
+                    drawerLoadJob = scope.launch {
+                        val fetched = try {
+                            tmdb.fetchSeasonEpisodes(target.tmdbId, s)
+                        } catch (e: kotlinx.coroutines.CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            emptyList()
+                        }
+                        if (drawerSeason == s) {
+                            drawerEpisodes = fetched
+                            isLoadingDrawerEpisodes = false
+                        }
+                    }
+                }
+            },
+            onSelectEpisode = { ep ->
+                val epLabel = "S%02dE%02d".format(java.util.Locale.US, ep.seasonNumber, ep.episodeNumber)
+                switchingEpisodeLabel = "Loading $epLabel…"
+                scope.launch {
+                    val seasonChanged = ep.seasonNumber != selectedSeason
+                    val cachedDrawerEps = if (drawerSeason == ep.seasonNumber && drawerEpisodes.isNotEmpty()) {
+                        drawerEpisodes
+                    } else {
+                        null
+                    }
+                    selectedSeason = ep.seasonNumber
+                    selectedEpisode = ep.episodeNumber
+                    selectedResolution = "All"
+                    selectedLanguage = "All"
+                    val saved = store.savedProgress(
+                        tmdbId = target.tmdbId,
+                        mediaType = target.mediaType,
+                        season = ep.seasonNumber,
+                        episode = ep.episodeNumber
+                    )
+                    resumeSecondsForPlayer = saved?.positionSeconds
+                    if (seasonChanged) {
+                        episodes = cachedDrawerEps ?: runCatching {
+                            tmdb.fetchSeasonEpisodes(target.tmdbId, ep.seasonNumber)
+                        }.getOrDefault(emptyList())
+                    }
+                    val freshPlayable = fetchAddonStreams(imdbId)
+                    val nextParsed = freshPlayable.firstOrNull()
+                    switchingEpisodeLabel = null
+                    if (nextParsed?.url != null) {
+                        activeStream = StreamItem(
+                            title = target.title,
+                            providerName = nextParsed.addonName,
+                            url = nextParsed.url,
+                            quality = nextParsed.resolution ?: "Auto",
+                            isHLS = nextParsed.isHLS
+                        )
+                        showPlayer = true
+                    } else {
+                        playbackError = "No direct stream returned for $epLabel · ${ep.name}. Select a stream below."
+                        showPlayer = false
+                    }
+                }
+            },
             onSaveProgress = { pos, dur ->
                 val snapshot = target.copy(
                     imdbId = imdbId ?: target.imdbId,
@@ -288,6 +374,7 @@ fun WatchScreen(
                 if (!err.isNullOrBlank()) {
                     playbackError = err
                 }
+                switchingEpisodeLabel = null
                 showPlayer = false
             }
         )
@@ -421,24 +508,21 @@ fun WatchScreen(
                             loadedSeasons.map { it.seasonNumber }.filter { it > 0 }.distinct().sorted()
                                 .ifEmpty { (1..maxOf(1, selectedSeason)).toList() }
                         }
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            items(seasonNums, key = { it }, contentType = { "season_chip" }) { s ->
-                                CineChip(
-                                    text = "S$s",
-                                    isSelected = selectedSeason == s,
-                                    onClick = {
-                                        selectedSeason = s
-                                        selectedEpisode = 1
-                                        selectedResolution = "All"
-                                        selectedLanguage = "All"
-                                        scope.launch {
-                                            episodes = runCatching { tmdb.fetchSeasonEpisodes(target.tmdbId, s) }.getOrDefault(emptyList())
-                                            fetchAddonStreams(imdbId)
-                                        }
-                                    }
-                                )
-                            }
-                        }
+                        CineSeasonDropdown(
+                            seasonNumbers = seasonNums,
+                            selectedSeason = selectedSeason,
+                            onSelectSeason = { s ->
+                                selectedSeason = s
+                                selectedEpisode = 1
+                                selectedResolution = "All"
+                                selectedLanguage = "All"
+                                scope.launch {
+                                    episodes = runCatching { tmdb.fetchSeasonEpisodes(target.tmdbId, s) }.getOrDefault(emptyList())
+                                    fetchAddonStreams(imdbId)
+                                }
+                            },
+                            isActive = !showPlayer
+                        )
 
                         val epNums = remember(episodes) {
                             if (episodes.isEmpty()) (1..24).toList() else episodes.map { it.episodeNumber }
