@@ -34,4 +34,8 @@
 -keep class androidx.media3.decoder.SimpleDecoderOutputBuffer { *; }
 -dontwarn androidx.media3.decoder.ffmpeg.**
 
+# libass ASS/SSA subtitle renderer (reflective lookup for AssHandler & AssSubtitleView)
+-keep class io.github.peerless2012.ass.** { *; }
+-dontwarn io.github.peerless2012.ass.**
+
 

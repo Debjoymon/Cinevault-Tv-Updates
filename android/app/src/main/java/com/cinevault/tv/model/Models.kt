@@ -496,6 +496,8 @@ data class InstalledAddon(
     val manifest: StremioManifest
 ) {
     val id: String get() = installKey
+    val supportsSubtitles: Boolean get() = manifest.resources.any { it.equals("subtitles", ignoreCase = true) }
+    val supportsStreams: Boolean get() = manifest.resources.any { it.equals("stream", ignoreCase = true) }
 }
 
 @Immutable
@@ -525,7 +527,9 @@ data class SubtitleTrackItem(
     val id: String,
     val language: String,
     val url: String,
-    val addonName: String
+    val addonName: String,
+    val label: String? = null,
+    val formatHint: String? = null
 )
 
 @Immutable

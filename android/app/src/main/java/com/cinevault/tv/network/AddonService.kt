@@ -16,14 +16,19 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
 import java.io.IOException
 import java.net.URI
 import java.net.URLEncoder
+import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.coroutineContext
@@ -116,9 +121,15 @@ object AddonService {
 
     @Serializable
     private data class RawSubtitle(
-        val id: String? = null,
+        val id: JsonElement? = null,
         val lang: String? = null,
-        val url: String? = null
+        val url: String? = null,
+        val name: String? = null,
+        val title: String? = null,
+        val label: String? = null,
+        val release: String? = null,
+        val format: String? = null,
+        @SerialName("SubFileName") val subFileName: String? = null
     )
 
     @Serializable
@@ -128,10 +139,10 @@ object AddonService {
         var trimmed = raw.trim()
         if (trimmed.isEmpty()) return null
 
-        if (trimmed.lowercase().startsWith("stremio://")) {
+        if (trimmed.lowercase(Locale.US).startsWith("stremio://")) {
             trimmed = "https://" + trimmed.substring("stremio://".length)
         }
-        if (!trimmed.lowercase().startsWith("http://") && !trimmed.lowercase().startsWith("https://")) {
+        if (!trimmed.lowercase(Locale.US).startsWith("http://") && !trimmed.lowercase(Locale.US).startsWith("https://")) {
             trimmed = "https://$trimmed"
         }
 
@@ -139,8 +150,11 @@ object AddonService {
         if (uri.host.isNullOrBlank()) return null
 
         var clean = trimmed.trimEnd('/')
-        return if (clean.endsWith("/manifest.json")) {
-            val base = clean.removeSuffix("/manifest.json")
+        if (clean.lowercase(Locale.US).endsWith("/configure")) {
+            clean = clean.dropLast("/configure".length).trimEnd('/')
+        }
+        return if (clean.lowercase(Locale.US).endsWith("/manifest.json")) {
+            val base = clean.dropLast("/manifest.json".length)
             clean to base
         } else {
             "$clean/manifest.json" to clean
@@ -184,12 +198,8 @@ object AddonService {
 
         val enabledAddons = addons.filter { it.enabled }
         val streamAddons = enabledAddons.filter {
-            it.manifest.resources.contains("stream") &&
-                (it.manifest.types.isEmpty() || it.manifest.types.contains(stremioType))
-        }
-        val subtitleAddons = enabledAddons.filter {
-            it.manifest.resources.contains("subtitles") &&
-                (it.manifest.types.isEmpty() || it.manifest.types.contains(stremioType))
+            it.supportsStreams &&
+                (it.manifest.types.isEmpty() || it.manifest.types.any { t -> t.equals(stremioType, ignoreCase = true) })
         }
 
         val streamResultsDeferred = streamAddons.mapIndexed { index, addon ->
@@ -227,41 +237,18 @@ object AddonService {
             }
         }
 
-        val subtitleResultsDeferred = subtitleAddons.map { addon ->
-            async(Dispatchers.IO) {
-                val endpoint = "${addon.baseUrl}/subtitles/$stremioType/$encodedId.json"
-                try {
-                    withTimeoutOrNull(ADDON_SUBTITLE_TIMEOUT_MS) {
-                        val req = Request.Builder()
-                            .url(endpoint)
-                            .header("Accept", "application/json")
-                            .header("User-Agent", USER_AGENT)
-                            .build()
-                        executeCancellable(req) { res ->
-                            if (!res.isSuccessful) return@executeCancellable emptyList<SubtitleTrackItem>()
-                            val body = res.body?.string().orEmpty()
-                            val decoded = json.decodeFromString<SubtitleListResponse>(body)
-                            decoded.subtitles.orEmpty().mapIndexedNotNull { idx, raw ->
-                                val subUrl = raw.url?.takeIf { it.isNotBlank() } ?: return@mapIndexedNotNull null
-                                SubtitleTrackItem(
-                                    id = raw.id ?: "${addon.installKey}-$idx",
-                                    language = raw.lang?.uppercase() ?: "SUB",
-                                    url = subUrl,
-                                    addonName = addon.manifest.name
-                                )
-                            }
-                        }
-                    } ?: emptyList()
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Exception) {
-                    emptyList()
-                }
-            }
+        val subtitlesDeferred = async {
+            fetchSubtitles(
+                mediaType = mediaType,
+                imdbId = imdbId,
+                season = season,
+                episode = episode,
+                addons = enabledAddons
+            )
         }
 
         val streamResults = streamResultsDeferred.awaitAll().sortedBy { it.first }
-        val subtitles = subtitleResultsDeferred.awaitAll().flatten()
+        val subtitles = subtitlesDeferred.await()
 
         val errors = streamResults.mapNotNull { it.third }
         val collectedStreams = streamResults.flatMap { it.second }
@@ -276,6 +263,101 @@ object AddonService {
         )
 
         FetchStreamsResult(streams = deduped, subtitles = subtitles, errors = errors)
+    }
+
+    suspend fun fetchSubtitles(
+        mediaType: MediaType,
+        imdbId: String,
+        season: Int?,
+        episode: Int?,
+        addons: List<InstalledAddon>
+    ): List<SubtitleTrackItem> = coroutineScope {
+        val stremioType = if (mediaType == MediaType.TV) "series" else "movie"
+        val mediaId = if (mediaType == MediaType.TV && season != null && episode != null) {
+            "$imdbId:$season:$episode"
+        } else {
+            imdbId
+        }
+        val encodedId = URLEncoder.encode(mediaId, "UTF-8").replace("+", "%20")
+
+        val subtitleAddons = addons.filter {
+            it.enabled &&
+                it.supportsSubtitles &&
+                (it.manifest.types.isEmpty() || it.manifest.types.any { t -> t.equals(stremioType, ignoreCase = true) })
+        }
+        if (subtitleAddons.isEmpty()) return@coroutineScope emptyList()
+
+        val subtitleResultsDeferred = subtitleAddons.map { addon ->
+            async(Dispatchers.IO) {
+                val endpoint = "${addon.baseUrl}/subtitles/$stremioType/$encodedId.json"
+                try {
+                    withTimeoutOrNull(ADDON_SUBTITLE_TIMEOUT_MS) {
+                        val req = Request.Builder()
+                            .url(endpoint)
+                            .header("Accept", "application/json")
+                            .header("User-Agent", USER_AGENT)
+                            .build()
+                        executeCancellable(req) { res ->
+                            if (!res.isSuccessful) return@executeCancellable emptyList<SubtitleTrackItem>()
+                            val body = res.body?.string().orEmpty()
+                            if (body.isBlank()) return@executeCancellable emptyList<SubtitleTrackItem>()
+                            val decoded = json.decodeFromString<SubtitleListResponse>(body)
+                            decoded.subtitles.orEmpty().mapIndexedNotNull { idx, raw ->
+                                val rawSubUrl = raw.url?.trim()?.takeIf { it.isNotBlank() } ?: return@mapIndexedNotNull null
+                                val resolvedUrl = resolveSubtitleUrl(addon.baseUrl, rawSubUrl)
+                                val rawId = (raw.id as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
+                                val displayDetail = listOf(
+                                    raw.label,
+                                    raw.title,
+                                    raw.name,
+                                    raw.subFileName,
+                                    raw.release
+                                ).firstOrNull { !it.isNullOrBlank() }?.trim()
+                                val fmt = raw.format?.trim()?.lowercase(Locale.US)?.takeIf { it.isNotEmpty() }
+                                    ?: inferSubtitleFormat(resolvedUrl, displayDetail)
+                                val rawLang = raw.lang?.trim()?.takeIf { it.isNotBlank() } ?: "und"
+                                SubtitleTrackItem(
+                                    id = rawId ?: "${addon.installKey}-$idx-$rawLang",
+                                    language = rawLang,
+                                    url = resolvedUrl,
+                                    addonName = addon.manifest.name,
+                                    label = displayDetail,
+                                    formatHint = fmt
+                                )
+                            }
+                        }
+                    } ?: emptyList()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    emptyList()
+                }
+            }
+        }
+
+        val seenUrls = HashSet<String>()
+        subtitleResultsDeferred.awaitAll()
+            .flatten()
+            .filter { seenUrls.add(it.url) }
+    }
+
+    private fun resolveSubtitleUrl(baseUrl: String, rawUrl: String): String {
+        val lower = rawUrl.lowercase(Locale.US)
+        if (lower.startsWith("http://") || lower.startsWith("https://")) return rawUrl
+        return runCatching {
+            URI(baseUrl.trimEnd('/') + "/").resolve(rawUrl).toString()
+        }.getOrDefault(rawUrl)
+    }
+
+    private fun inferSubtitleFormat(url: String, label: String?): String? {
+        val combined = "${url.substringBefore('?')} ${label.orEmpty()}".lowercase(Locale.US)
+        return when {
+            combined.contains(".vtt") -> "vtt"
+            combined.contains(".ass") -> "ass"
+            combined.contains(".ssa") -> "ssa"
+            combined.contains(".srt") -> "srt"
+            else -> null
+        }
     }
 
     private fun parseRawStream(raw: RawStream, addonName: String, index: Int): ParsedStream {

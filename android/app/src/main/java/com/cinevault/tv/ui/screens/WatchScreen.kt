@@ -118,6 +118,7 @@ fun WatchScreen(
     var subtitles by remember(target.id) { mutableStateOf<List<SubtitleTrackItem>>(emptyList()) }
     var addonErrors by remember(target.id) { mutableStateOf<List<String>>(emptyList()) }
     var isLoadingStreams by remember(target.id) { mutableStateOf(false) }
+    var isRefreshingSubtitles by remember(target.id) { mutableStateOf(false) }
 
     var selectedResolution by remember { mutableStateOf("All") }
     var selectedLanguage by remember { mutableStateOf("All") }
@@ -469,6 +470,31 @@ fun WatchScreen(
                         isHLS = selected.isHLS
                     )
                     showPlayer = true
+                }
+            },
+            isLoadingExternalSubtitlesList = isLoadingStreams || isRefreshingSubtitles,
+            onRefreshExternalSubtitles = {
+                if (isRefreshingSubtitles) return@ExoPlayerScreen
+                isRefreshingSubtitles = true
+                scope.launch {
+                    try {
+                        var idToUse = imdbId?.takeIf { it.isNotBlank() }
+                        if (idToUse == null && target.tmdbId > 0) {
+                            idToUse = tmdb.resolveImdbId(target.tmdbId, target.mediaType)
+                            if (!idToUse.isNullOrBlank()) imdbId = idToUse
+                        }
+                        if (!idToUse.isNullOrBlank()) {
+                            subtitles = AddonService.fetchSubtitles(
+                                mediaType = target.mediaType,
+                                imdbId = idToUse,
+                                season = if (target.mediaType == MediaType.TV) selectedSeason else null,
+                                episode = if (target.mediaType == MediaType.TV) selectedEpisode else null,
+                                addons = addons
+                            )
+                        }
+                    } finally {
+                        isRefreshingSubtitles = false
+                    }
                 }
             }
         )

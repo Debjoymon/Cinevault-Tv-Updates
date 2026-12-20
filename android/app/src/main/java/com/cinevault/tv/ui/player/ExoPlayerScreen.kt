@@ -3,9 +3,9 @@ package com.cinevault.tv.ui.player
 import android.app.Activity
 import android.content.Context
 import android.content.pm.ActivityInfo
-import android.graphics.Color as AndroidColor
 import android.provider.Settings
 import android.view.KeyEvent as AndroidKeyEvent
+import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
@@ -125,8 +125,8 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.AspectRatioFrameLayout
-import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
+import androidx.media3.ui.SubtitleView
 import coil.compose.AsyncImagePainter
 import coil.compose.rememberAsyncImagePainter
 import coil.request.CachePolicy
@@ -140,6 +140,14 @@ import com.cinevault.tv.player.AssMediaBridge
 import com.cinevault.tv.player.AudioDecoderMode
 import com.cinevault.tv.player.AudioPlaybackError
 import com.cinevault.tv.player.CineVaultExoEngine
+import com.cinevault.tv.player.SUBTITLE_BG_COLOR_PRESETS
+import com.cinevault.tv.player.SUBTITLE_EDGE_COLOR_PRESETS
+import com.cinevault.tv.player.SUBTITLE_TEXT_COLOR_PRESETS
+import com.cinevault.tv.player.SubtitleEdgeStyle
+import com.cinevault.tv.player.SubtitleFontOption
+import com.cinevault.tv.player.SubtitleLanguageHelper
+import com.cinevault.tv.player.SubtitleSettingsStore
+import com.cinevault.tv.player.SubtitleStyleConfig
 import com.cinevault.tv.player.formatMediaTime
 import com.cinevault.tv.player.formatPlaybackSpeed
 import com.cinevault.tv.player.isFfmpegExtensionAvailable
@@ -189,7 +197,9 @@ fun ExoPlayerScreen(
     isLoadingSources: Boolean = false,
     onSelectSource: ((ParsedStream, Double) -> Unit)? = null,
     nextEpisodeStillUrl: String? = null,
-    nextEpisodeOverview: String? = null
+    nextEpisodeOverview: String? = null,
+    isLoadingExternalSubtitlesList: Boolean = false,
+    onRefreshExternalSubtitles: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val downloadManager = remember { CineVaultApplication.instance.downloadManager }
@@ -199,6 +209,10 @@ fun ExoPlayerScreen(
     val audioPassthroughEnabled by audioSettings.passthroughEnabled.collectAsState()
     val libassEnabled by subtitleSettings.libassEnabled.collectAsState()
     val libassRenderMode by subtitleSettings.renderMode.collectAsState()
+    val preferredSubLanguages by subtitleSettings.preferredLanguages.collectAsState()
+    val subtitlesOffByDefault by subtitleSettings.subtitlesOffByDefault.collectAsState()
+    val onlyShowPreferredSubtitles by subtitleSettings.onlyShowPreferredLanguages.collectAsState()
+    val subtitleStyleConfig by subtitleSettings.styleConfig.collectAsState()
 
     var reloadSeed by remember(streamUrl, subtitle) { mutableIntStateOf(0) }
     var pendingStartPosMs by remember(streamUrl, subtitle) { mutableStateOf<Long?>(null) }
@@ -226,7 +240,9 @@ fun ExoPlayerScreen(
             initialStartPositionMs = pendingStartPosMs,
             initialPlayWhenReady = pendingPlayWhenReady,
             initialPlaybackSpeed = pendingPlaybackSpeed,
-            initialSelectedExternalSubtitle = pendingExternalSub
+            initialSelectedExternalSubtitle = pendingExternalSub,
+            preferredSubtitleLanguages = subtitleSettings.preferredLanguages.value,
+            subtitlesOffByDefault = subtitleSettings.subtitlesOffByDefault.value
         )
     }
 
@@ -522,16 +538,13 @@ fun ExoPlayerScreen(
                     isFocusableInTouchMode = false
                     setKeepContentOnPlayerReset(true)
                     setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
-                    subtitleView?.setStyle(
-                        CaptionStyleCompat(
-                            AndroidColor.WHITE,
-                            AndroidColor.argb(140, 0, 0, 0),
-                            AndroidColor.TRANSPARENT,
-                            CaptionStyleCompat.EDGE_TYPE_OUTLINE,
-                            AndroidColor.BLACK,
-                            null
+                    subtitleView?.let { subView ->
+                        subView.setStyle(subtitleStyleConfig.toCaptionStyleCompat())
+                        subView.setFractionalTextSize(
+                            SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * (subtitleStyleConfig.fontSizePercent / 100f)
                         )
-                    )
+                        subView.setBottomPaddingFraction(0.02f)
+                    }
                     player = engine.exoPlayer
                 }
             },
@@ -572,15 +585,46 @@ fun ExoPlayerScreen(
                 } else {
                     AspectRatioFrameLayout.RESIZE_MODE_FIT
                 }
-                // Dynamically lift subtitles above controls when controls are visible, and back down when hidden
                 val isTV = !isMobile
-                val subBottomPad = if (showControls) {
-                    if (isTV) 155 else 135
-                } else {
-                    if (isTV) 27 else 16
+                val density = view.resources.displayMetrics.density
+                val viewportHeightPx = view.height.takeIf { it > 0 }
+                    ?: view.resources.displayMetrics.heightPixels
+
+                // Apply custom subtitle appearance, size, and vertical position (lower <-> upper)
+                view.subtitleView?.let { subView ->
+                    subView.setStyle(subtitleStyleConfig.toCaptionStyleCompat())
+                    subView.setFractionalTextSize(
+                        SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * (subtitleStyleConfig.fontSizePercent / 100f)
+                    )
+                    subView.setBottomPaddingFraction(0.02f)
+                    val sidePadPx = (16 * density).toInt()
+                    val userBottomPx = ((subtitleStyleConfig.verticalPositionPercent
+                        .coerceIn(
+                            SubtitleStyleConfig.MIN_VERTICAL_POSITION_PERCENT,
+                            SubtitleStyleConfig.MAX_VERTICAL_POSITION_PERCENT
+                        ) / 100f) * viewportHeightPx).toInt()
+                    val controlsMinBottomPx = if (showControls) {
+                        ((if (isTV) 155 else 135) * density).toInt()
+                    } else {
+                        0
+                    }
+                    val effectiveBottomPx = maxOf(userBottomPx, controlsMinBottomPx)
+                    subView.setPadding(sidePadPx, 0, sidePadPx, effectiveBottomPx)
                 }
-                val subBottomPadPx = (subBottomPad * view.resources.displayMetrics.density).toInt()
-                view.subtitleView?.setPadding(0, 0, 0, subBottomPadPx)
+
+                // Scale & offset libass overlay when customized
+                engine.assHandler?.let { handler ->
+                    AssMediaBridge.applyFontScale(handler, subtitleStyleConfig.fontSizePercent / 100f)
+                }
+                view.overlayFrameLayout?.findViewWithTag<View>(currentOverlayTag)?.let { assView ->
+                    val posDelta = subtitleStyleConfig.verticalPositionPercent -
+                        SubtitleStyleConfig.DEFAULT_VERTICAL_POSITION_PERCENT
+                    assView.translationY = if (posDelta == 0) {
+                        0f
+                    } else {
+                        -(posDelta / 100f) * viewportHeightPx * 0.85f
+                    }
+                }
             },
             modifier = Modifier.fillMaxSize()
         )
@@ -1102,6 +1146,13 @@ fun ExoPlayerScreen(
                 engine = engine,
                 initialTab = trackPickerInitialTab,
                 currentDecoderMode = audioDecoderMode,
+                subtitleSettings = subtitleSettings,
+                subtitleStyleConfig = subtitleStyleConfig,
+                preferredSubLanguages = preferredSubLanguages,
+                subtitlesOffByDefault = subtitlesOffByDefault,
+                onlyShowPreferredSubtitles = onlyShowPreferredSubtitles,
+                isLoadingExternalSubtitlesList = isLoadingExternalSubtitlesList,
+                onRefreshExternalSubtitles = onRefreshExternalSubtitles,
                 onSelectDecoderMode = { mode ->
                     reloadWithAudioSettings(mode, audioPassthroughEnabled)
                 },
@@ -1830,6 +1881,13 @@ private fun AudioSubtitleSwitcherDialog(
     engine: CineVaultExoEngine,
     initialTab: Int = 0,
     currentDecoderMode: AudioDecoderMode,
+    subtitleSettings: SubtitleSettingsStore,
+    subtitleStyleConfig: SubtitleStyleConfig,
+    preferredSubLanguages: List<String> = emptyList(),
+    subtitlesOffByDefault: Boolean = false,
+    onlyShowPreferredSubtitles: Boolean = false,
+    isLoadingExternalSubtitlesList: Boolean = false,
+    onRefreshExternalSubtitles: (() -> Unit)? = null,
     onSelectDecoderMode: (AudioDecoderMode) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -1838,20 +1896,58 @@ private fun AudioSubtitleSwitcherDialog(
     val externalSubtitles by engine.externalSubtitles.collectAsState()
     val hasSelectedSubtitle by engine.hasSelectedSubtitle.collectAsState()
     val selectedExternalId by engine.selectedExternalSubtitleId.collectAsState()
+    val isLoadingExternalSubtitle by engine.isLoadingExternalSubtitle.collectAsState()
     val isSoftwareAudioDecoder by engine.isSoftwareAudioDecoder.collectAsState()
     val isFfmpegAudioDecoder by engine.isFfmpegAudioDecoder.collectAsState()
     val ffmpegAvailable = remember { isFfmpegExtensionAvailable() }
 
     var selectedTab by remember(initialTab) { mutableIntStateOf(initialTab) } // 0 = Subtitles, 1 = Audio
+    var showAllLanguagesOverride by remember { mutableStateOf(false) }
 
-    fun displaySubLang(raw: String): String {
-        val trimmed = raw.trim()
-        if (trimmed.isEmpty()) return "Unknown"
-        val resolved = Locale.forLanguageTag(trimmed.lowercase(Locale.US))
-            .getDisplayLanguage(Locale.ENGLISH)
-            .takeIf { it.isNotBlank() && !it.equals(trimmed, ignoreCase = true) }
-        return (resolved ?: trimmed).replaceFirstChar { it.titlecase(Locale.ENGLISH) }
+    val isPreferredFilterEnabled = onlyShowPreferredSubtitles && preferredSubLanguages.isNotEmpty()
+    val applyPreferredFilter = isPreferredFilterEnabled && !showAllLanguagesOverride
+
+    val visibleEmbeddedSubtitles = remember(subtitleTracks, preferredSubLanguages, applyPreferredFilter) {
+        val sorted = if (preferredSubLanguages.isEmpty()) {
+            subtitleTracks
+        } else {
+            subtitleTracks.sortedBy { track ->
+                val lang = track.languageCode?.takeIf { it.isNotBlank() && !it.equals("und", ignoreCase = true) }
+                    ?: track.languageName
+                SubtitleLanguageHelper.preferredRank(lang, preferredSubLanguages)
+            }
+        }
+        if (applyPreferredFilter) {
+            sorted.filter { track ->
+                val lang = track.languageCode?.takeIf { it.isNotBlank() && !it.equals("und", ignoreCase = true) }
+                    ?: track.languageName
+                SubtitleLanguageHelper.matchesPreferred(lang, preferredSubLanguages)
+            }
+        } else {
+            sorted
+        }
     }
+
+    val sortedExternalSubtitles = remember(externalSubtitles, preferredSubLanguages, applyPreferredFilter) {
+        val sorted = if (preferredSubLanguages.isEmpty()) {
+            externalSubtitles
+        } else {
+            externalSubtitles.sortedBy { sub ->
+                SubtitleLanguageHelper.preferredRank(sub.language, preferredSubLanguages)
+            }
+        }
+        if (applyPreferredFilter) {
+            sorted.filter { sub ->
+                SubtitleLanguageHelper.matchesPreferred(sub.language, preferredSubLanguages)
+            }
+        } else {
+            sorted
+        }
+    }
+
+    val hiddenEmbeddedCount = (subtitleTracks.size - visibleEmbeddedSubtitles.size).coerceAtLeast(0)
+    val hiddenExternalCount = (externalSubtitles.size - sortedExternalSubtitles.size).coerceAtLeast(0)
+    val totalHiddenCount = hiddenEmbeddedCount + hiddenExternalCount
 
     val firstFocus = remember { FocusRequester() }
     LaunchedEffect(Unit) {
@@ -1916,13 +2012,14 @@ private fun AudioSubtitleSwitcherDialog(
 
             Spacer(modifier = Modifier.height(14.dp))
 
-            // Subtitle vs Audio Tabs
+            // Subtitle vs Audio vs Style Tabs
             Row(
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
+                val totalSubCount = visibleEmbeddedSubtitles.size + sortedExternalSubtitles.size
                 CineChip(
-                    text = "Subtitles",
+                    text = if (totalSubCount > 0) "Subtitles ($totalSubCount)" else "Subtitles",
                     isSelected = selectedTab == 0,
                     onClick = { selectedTab = 0 }
                 )
@@ -1930,6 +2027,11 @@ private fun AudioSubtitleSwitcherDialog(
                     text = "Audio (${audioTracks.size})",
                     isSelected = selectedTab == 1,
                     onClick = { selectedTab = 1 }
+                )
+                CineChip(
+                    text = "Style",
+                    isSelected = selectedTab == 2,
+                    onClick = { selectedTab = 2 }
                 )
             }
 
@@ -1943,6 +2045,42 @@ private fun AudioSubtitleSwitcherDialog(
                     .weight(1f)
             ) {
                 if (selectedTab == 0) {
+                    item(key = "sub_pref_banner", contentType = "sub_pref_banner") {
+                        val prefText = when {
+                            preferredSubLanguages.isNotEmpty() && applyPreferredFilter && totalHiddenCount > 0 ->
+                                "Preferred only: ${preferredSubLanguages.joinToString(" → ") { SubtitleLanguageHelper.displayName(it) }} ($totalHiddenCount hidden)"
+                            preferredSubLanguages.isNotEmpty() && isPreferredFilterEnabled && showAllLanguagesOverride ->
+                                "Showing all languages (Preferred: ${preferredSubLanguages.joinToString(" → ") { SubtitleLanguageHelper.displayName(it) }})"
+                            preferredSubLanguages.isNotEmpty() ->
+                                "Preferred: ${preferredSubLanguages.joinToString(" → ") { SubtitleLanguageHelper.displayName(it) }}"
+                            subtitlesOffByDefault -> "Default: Subtitles Off (change in Settings)"
+                            else -> "Default: Remember last selected"
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(CineCard)
+                                .padding(horizontal = 12.dp, vertical = 7.dp)
+                        ) {
+                            Text(
+                                text = prefText,
+                                color = CineTextSecondary,
+                                fontSize = 11.sp,
+                                modifier = Modifier.weight(1f)
+                            )
+                            if (isPreferredFilterEnabled && (totalHiddenCount > 0 || showAllLanguagesOverride)) {
+                                CineChip(
+                                    text = if (showAllLanguagesOverride) "Preferred Only" else "Show All",
+                                    isSelected = showAllLanguagesOverride,
+                                    onClick = { showAllLanguagesOverride = !showAllLanguagesOverride }
+                                )
+                            }
+                        }
+                    }
+
                     // Option 1: Off (first option for subtitles)
                     item(key = "sub_off", contentType = "subtitle_track") {
                         TrackRowItem(
@@ -1953,7 +2091,7 @@ private fun AudioSubtitleSwitcherDialog(
                         )
                     }
 
-                    if (subtitleTracks.isNotEmpty()) {
+                    if (visibleEmbeddedSubtitles.isNotEmpty()) {
                         item(key = "embedded_sub_header", contentType = "track_section_header") {
                             Text(
                                 text = "EMBEDDED SUBTITLES",
@@ -1963,7 +2101,7 @@ private fun AudioSubtitleSwitcherDialog(
                                 modifier = Modifier.padding(top = 8.dp, bottom = 4.dp)
                             )
                         }
-                        items(subtitleTracks, key = { it.id }, contentType = { "subtitle_track" }) { track ->
+                        items(visibleEmbeddedSubtitles, key = { it.id }, contentType = { "subtitle_track" }) { track ->
                             TrackRowItem(
                                 title = track.displayName,
                                 subtitle = track.detailBadge,
@@ -1973,31 +2111,103 @@ private fun AudioSubtitleSwitcherDialog(
                         }
                     }
 
-                    if (externalSubtitles.isNotEmpty()) {
-                        item(key = "addon_sub_header", contentType = "track_section_header") {
+                    item(key = "addon_sub_header", contentType = "track_section_header") {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 10.dp, bottom = 4.dp)
+                        ) {
                             Text(
-                                text = "STREMIO ADDON SUBTITLES",
+                                text = "EXTERNAL SUBTITLES (ADDONS)",
                                 color = CineTextSecondary,
                                 fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(top = 8.dp, bottom = 4.dp)
+                                fontWeight = FontWeight.Bold
                             )
+                            if (onRefreshExternalSubtitles != null) {
+                                CineTVIconButton(
+                                    icon = Icons.Default.Refresh,
+                                    contentDescription = "Refresh external subtitles",
+                                    size = 32.dp,
+                                    iconSize = 16.dp,
+                                    onClick = onRefreshExternalSubtitles
+                                )
+                            }
                         }
+                    }
+
+                    if (isLoadingExternalSubtitlesList && sortedExternalSubtitles.isEmpty()) {
+                        item(key = "addon_sub_loading", contentType = "track_empty") {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(CineCard)
+                                    .padding(14.dp)
+                            ) {
+                                CircularProgressIndicator(color = CineAccentRed, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
+                                Text("Searching Stremio subtitle addons…", color = CineTextSecondary, fontSize = 13.sp)
+                            }
+                        }
+                    } else if (sortedExternalSubtitles.isEmpty()) {
+                        item(key = "addon_sub_empty", contentType = "track_empty") {
+                            Column(
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(CineCard)
+                                    .padding(14.dp)
+                            ) {
+                                Text(
+                                    text = if (applyPreferredFilter && hiddenExternalCount > 0) {
+                                        "No external subtitles match your preferred language(s)."
+                                    } else {
+                                        "No external subtitles found for this title."
+                                    },
+                                    color = CineTextPrimary,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Medium
+                                )
+                                Text(
+                                    text = if (applyPreferredFilter && hiddenExternalCount > 0) {
+                                        "$hiddenExternalCount subtitle(s) in other languages hidden by Settings. Tap Show All above to view them."
+                                    } else {
+                                        "Install subtitle Stremio addons (such as SubSource) in Settings → Addons & API."
+                                    },
+                                    color = CineTextSecondary,
+                                    fontSize = 12.sp
+                                )
+                            }
+                        }
+                    } else {
                         itemsIndexed(
-                            items = externalSubtitles,
+                            items = sortedExternalSubtitles,
                             key = { idx, sub -> "ext-$idx-${sub.id}" },
                             contentType = { _, _ -> "external_subtitle_track" }
                         ) { _, sub ->
+                            val isSelectedExt = selectedExternalId == sub.id
+                            val isPreferred = preferredSubLanguages.isNotEmpty() &&
+                                SubtitleLanguageHelper.preferredRank(sub.language, preferredSubLanguages) < preferredSubLanguages.size
+                            val detailParts = buildList {
+                                if (isPreferred) add("Preferred")
+                                sub.label?.takeIf { it.isNotBlank() }?.let { add(it) }
+                                add(sub.addonName)
+                            }
                             TrackRowItem(
-                                title = displaySubLang(sub.language),
-                                subtitle = "${sub.addonName} · External",
-                                isSelected = selectedExternalId == sub.id,
+                                title = SubtitleLanguageHelper.displayName(sub.language),
+                                subtitle = detailParts.joinToString(" · "),
+                                isSelected = isSelectedExt,
                                 isExternal = true,
+                                isLoading = isSelectedExt && isLoadingExternalSubtitle,
                                 onClick = { engine.loadExternalSubtitle(sub) }
                             )
                         }
                     }
-                } else {
+                } else if (selectedTab == 1) {
                     if (isSoftwareAudioDecoder) {
                         item(key = "sw_decoder_notice", contentType = "decoder_notice") {
                             Row(
@@ -2105,6 +2315,187 @@ private fun AudioSubtitleSwitcherDialog(
                             )
                         }
                     }
+                } else {
+                    item(key = "style_size_pos", contentType = "subtitle_style") {
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = "TEXT SIZE (${subtitleStyleConfig.fontSizePercent}%)",
+                                    color = CineTextSecondary,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                if (!subtitleStyleConfig.isDefault) {
+                                    CineChip(
+                                        text = "Reset",
+                                        isSelected = false,
+                                        onClick = { subtitleSettings.resetStyleConfig() }
+                                    )
+                                }
+                            }
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                CineChip(
+                                    text = "Smaller −",
+                                    isSelected = false,
+                                    onClick = { subtitleSettings.setFontSizePercent(subtitleStyleConfig.fontSizePercent - 10) }
+                                )
+                                CineChip(
+                                    text = "100%",
+                                    isSelected = subtitleStyleConfig.fontSizePercent == 100,
+                                    onClick = { subtitleSettings.setFontSizePercent(100) }
+                                )
+                                CineChip(
+                                    text = "Larger +",
+                                    isSelected = false,
+                                    onClick = { subtitleSettings.setFontSizePercent(subtitleStyleConfig.fontSizePercent + 10) }
+                                )
+                            }
+
+                            Text(
+                                text = "POSITION (${subtitleStyleConfig.verticalPositionPercent}% from bottom)",
+                                color = CineTextSecondary,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(top = 6.dp)
+                            )
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                CineChip(
+                                    text = "Lower ↓",
+                                    isSelected = false,
+                                    onClick = { subtitleSettings.setVerticalPositionPercent(subtitleStyleConfig.verticalPositionPercent - 5) }
+                                )
+                                CineChip(
+                                    text = "Upper ↑",
+                                    isSelected = false,
+                                    onClick = { subtitleSettings.setVerticalPositionPercent(subtitleStyleConfig.verticalPositionPercent + 5) }
+                                )
+                                listOf(2 to "Low", 6 to "Default", 42 to "Mid", 74 to "Top").forEach { (pos, label) ->
+                                    CineChip(
+                                        text = label,
+                                        isSelected = subtitleStyleConfig.verticalPositionPercent == pos,
+                                        onClick = { subtitleSettings.setVerticalPositionPercent(pos) }
+                                    )
+                                }
+                            }
+
+                            Text(
+                                text = "TEXT COLOR & OPACITY (${subtitleStyleConfig.textOpacityPercent}%)",
+                                color = CineTextSecondary,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(top = 6.dp)
+                            )
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                SUBTITLE_TEXT_COLOR_PRESETS.forEach { preset ->
+                                    CineChip(
+                                        text = preset.label,
+                                        isSelected = subtitleStyleConfig.textColorId == preset.id,
+                                        onClick = { subtitleSettings.setTextColor(preset.id) }
+                                    )
+                                }
+                            }
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                listOf(50, 75, 90, 100).forEach { op ->
+                                    CineChip(
+                                        text = "$op%",
+                                        isSelected = subtitleStyleConfig.textOpacityPercent == op,
+                                        onClick = { subtitleSettings.setTextOpacityPercent(op) }
+                                    )
+                                }
+                            }
+
+                            Text(
+                                text = "BACKGROUND & OPACITY (${subtitleStyleConfig.backgroundOpacityPercent}%)",
+                                color = CineTextSecondary,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(top = 6.dp)
+                            )
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                SUBTITLE_BG_COLOR_PRESETS.forEach { preset ->
+                                    CineChip(
+                                        text = preset.label,
+                                        isSelected = subtitleStyleConfig.backgroundColorId == preset.id &&
+                                            subtitleStyleConfig.backgroundOpacityPercent > 0,
+                                        onClick = { subtitleSettings.setBackgroundColor(preset.id) }
+                                    )
+                                }
+                            }
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                listOf(0, 25, 55, 75, 90, 100).forEach { op ->
+                                    CineChip(
+                                        text = if (op == 0) "Off" else "$op%",
+                                        isSelected = subtitleStyleConfig.backgroundOpacityPercent == op,
+                                        onClick = { subtitleSettings.setBackgroundOpacityPercent(op) }
+                                    )
+                                }
+                            }
+
+                            Text(
+                                text = "EDGE & FONT",
+                                color = CineTextSecondary,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(top = 6.dp)
+                            )
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                SubtitleEdgeStyle.entries.forEach { edge ->
+                                    CineChip(
+                                        text = edge.label,
+                                        isSelected = subtitleStyleConfig.edgeStyle == edge,
+                                        onClick = { subtitleSettings.setEdgeStyle(edge) }
+                                    )
+                                }
+                                SUBTITLE_EDGE_COLOR_PRESETS.forEach { edgeCol ->
+                                    CineChip(
+                                        text = "${edgeCol.label} Edge",
+                                        isSelected = subtitleStyleConfig.edgeColorId == edgeCol.id,
+                                        onClick = { subtitleSettings.setEdgeColor(edgeCol.id) }
+                                    )
+                                }
+                            }
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                SubtitleFontOption.entries.forEach { fontOpt ->
+                                    CineChip(
+                                        text = fontOpt.label,
+                                        isSelected = subtitleStyleConfig.fontOption == fontOpt,
+                                        onClick = { subtitleSettings.setFontOption(fontOpt) }
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -2117,6 +2508,7 @@ private fun TrackRowItem(
     subtitle: String?,
     isSelected: Boolean,
     isExternal: Boolean = false,
+    isLoading: Boolean = false,
     isSupported: Boolean = true,
     onClick: () -> Unit
 ) {
@@ -2177,12 +2569,18 @@ private fun TrackRowItem(
                         text = subtitle,
                         color = if (!isSupported) Color(0xFFCF6679) else CineTextSecondary,
                         fontSize = 12.sp,
-                        maxLines = 1,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
             }
-            if (isSelected) {
+            if (isLoading) {
+                CircularProgressIndicator(
+                    color = CineAccentRed,
+                    strokeWidth = 2.dp,
+                    modifier = Modifier.size(18.dp)
+                )
+            } else if (isSelected) {
                 Icon(
                     imageVector = Icons.Default.CheckCircle,
                     contentDescription = "Selected",

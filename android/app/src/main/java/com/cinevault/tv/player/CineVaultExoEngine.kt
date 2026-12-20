@@ -30,6 +30,7 @@ import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.session.MediaSession
+import com.cinevault.tv.CineVaultApplication
 import com.cinevault.tv.model.SubtitleTrackItem
 import io.github.peerless2012.ass.media.AssHandler
 import io.github.peerless2012.ass.media.factory.AssRenderersFactory
@@ -46,8 +47,15 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import okhttp3.Request
+import java.io.ByteArrayInputStream
+import java.io.File
+import java.io.IOException
 import java.util.Locale
 import java.util.UUID
+import java.util.concurrent.TimeUnit
+import java.util.zip.ZipInputStream
 import kotlin.math.abs
 import kotlin.math.ceil
 
@@ -90,13 +98,18 @@ class CineVaultExoEngine(
     initialStartPositionMs: Long? = null,
     initialPlayWhenReady: Boolean = true,
     initialPlaybackSpeed: Float = 1.0f,
-    initialSelectedExternalSubtitle: SubtitleTrackItem? = null
+    initialSelectedExternalSubtitle: SubtitleTrackItem? = null,
+    private val preferredSubtitleLanguages: List<String> = emptyList(),
+    private val subtitlesOffByDefault: Boolean = false
 ) {
+    private val appContext = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val prefs = context.getSharedPreferences("cinevault_player_prefs", Context.MODE_PRIVATE)
 
     private var currentStreamUrl: String = streamUrl
     private var attachedExternalSubtitle: SubtitleTrackItem? = initialSelectedExternalSubtitle
+    private var cachedExternalSubtitleUri: String? = null
+    private var cachedExternalSubtitleMime: String? = null
     private val requestedStartPositionMs: Long = when {
         initialStartPositionMs != null -> initialStartPositionMs.coerceAtLeast(0L)
         resumeTimeSeconds != null && resumeTimeSeconds > 1.0 -> (resumeTimeSeconds * 1000.0).toLong()
@@ -169,6 +182,9 @@ class CineVaultExoEngine(
     private val _selectedExternalSubtitleId = MutableStateFlow<String?>(initialSelectedExternalSubtitle?.id)
     val selectedExternalSubtitleId: StateFlow<String?> = _selectedExternalSubtitleId.asStateFlow()
 
+    private val _isLoadingExternalSubtitle = MutableStateFlow(false)
+    val isLoadingExternalSubtitle: StateFlow<Boolean> = _isLoadingExternalSubtitle.asStateFlow()
+
     private val _isSoftwareAudioDecoder = MutableStateFlow(false)
     val isSoftwareAudioDecoder: StateFlow<Boolean> = _isSoftwareAudioDecoder.asStateFlow()
 
@@ -181,6 +197,9 @@ class CineVaultExoEngine(
     private var activeAudioDecoderName: String? = null
     private var didShowResumeBanner = !shouldShowResumeBanner
     private var introDismissed = false
+    private var didUserOverrideSubtitleInSession = initialSelectedExternalSubtitle != null
+    private var didAutoSelectPreferredExternal = false
+    private val attemptedAutoExternalIds = mutableSetOf<String>()
     private var lastSavedProgressTime = -100.0
     private var isReleased = false
 
@@ -189,6 +208,7 @@ class CineVaultExoEngine(
     private var bannerJob: Job? = null
     private var countdownJob: Job? = null
     private var tickerJob: Job? = null
+    private var externalSubLoadJob: Job? = null
 
     private var lastAudioGroups: List<Tracks.Group> = emptyList()
     private var lastTextGroups: List<Tracks.Group> = emptyList()
@@ -472,16 +492,16 @@ class CineVaultExoEngine(
             )
 
         if (externalSub != null) {
-            val lower = externalSub.url.lowercase()
-            val mimeType = when {
-                lower.contains(".vtt") -> MimeTypes.TEXT_VTT
-                lower.contains(".ass") || lower.contains(".ssa") -> MimeTypes.TEXT_SSA
-                else -> MimeTypes.APPLICATION_SUBRIP
-            }
-            val subConfig = MediaItem.SubtitleConfiguration.Builder(Uri.parse(externalSub.url))
+            val targetUri = cachedExternalSubtitleUri ?: externalSub.url
+            val mimeType = cachedExternalSubtitleMime ?: inferExternalSubtitleMime(externalSub)
+            val normLang = SubtitleLanguageHelper.normalizeCode(externalSub.language)
+                ?: externalSub.language.lowercase(Locale.US)
+            val subLabel = "${SubtitleLanguageHelper.displayName(externalSub.language)} (${externalSub.addonName})"
+            val subConfig = MediaItem.SubtitleConfiguration.Builder(Uri.parse(targetUri))
+                .setId("$EXT_SUB_TRACK_ID_PREFIX${externalSub.id}")
                 .setMimeType(mimeType)
-                .setLanguage(externalSub.language.lowercase(Locale.US))
-                .setLabel("${externalSub.language} (${externalSub.addonName})")
+                .setLanguage(normLang)
+                .setLabel(subLabel)
                 .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
                 .build()
             builder.setSubtitleConfigurations(listOf(subConfig))
@@ -757,22 +777,35 @@ class CineVaultExoEngine(
     fun updateExternalSubtitles(subtitles: List<SubtitleTrackItem>) {
         if (isReleased) return
         _externalSubtitles.value = subtitles
+        maybeAutoSelectPreferredExternalSubtitle()
     }
 
     private fun applySavedLanguagePreferences() {
         val prefAudio = prefs.getString(PREF_AUDIO_LANG, null)?.takeIf { it.isNotBlank() }
-        val prefSub = prefs.getString(PREF_SUB_LANG, null)?.takeIf { it.isNotBlank() }
-        if (prefAudio == null && prefSub == null) return
-
         val builder = exoPlayer.trackSelectionParameters.buildUpon()
         if (prefAudio != null) {
             builder.setPreferredAudioLanguage(prefAudio)
         }
         when {
-            prefSub == "off" -> builder.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
-            prefSub != null -> {
+            preferredSubtitleLanguages.isNotEmpty() -> {
                 builder.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
-                builder.setPreferredTextLanguage(prefSub)
+                val expanded = SubtitleLanguageHelper.expandCodesForMedia3(preferredSubtitleLanguages)
+                if (expanded.isNotEmpty()) {
+                    builder.setPreferredTextLanguages(*expanded)
+                }
+            }
+            subtitlesOffByDefault -> {
+                builder.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+            }
+            else -> {
+                val prefSub = prefs.getString(PREF_SUB_LANG, null)?.takeIf { it.isNotBlank() }
+                when {
+                    prefSub == "off" -> builder.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                    prefSub != null -> {
+                        builder.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                        builder.setPreferredTextLanguage(prefSub)
+                    }
+                }
             }
         }
         exoPlayer.trackSelectionParameters = builder.build()
@@ -809,11 +842,21 @@ class CineVaultExoEngine(
 
         val subList = mutableListOf<ExoTrackOption>()
         var anyTextSelected = false
+        var sideloadedGroup: Tracks.Group? = null
+        var sideloadedTrackIdx = -1
+        var sideloadedSelected = false
+
         textGroups.forEachIndexed { gIdx, group ->
             for (tIdx in 0 until group.length) {
                 val fmt = group.getTrackFormat(tIdx)
                 val selected = group.isTrackSelected(tIdx)
                 if (selected) anyTextSelected = true
+                if (fmt.id?.startsWith(EXT_SUB_TRACK_ID_PREFIX) == true) {
+                    sideloadedGroup = group
+                    sideloadedTrackIdx = tIdx
+                    sideloadedSelected = selected
+                    continue
+                }
                 val info = buildTrackInfo(fmt, "Subtitle ${subList.size + 1}", isAudio = false)
                 subList.add(
                     ExoTrackOption(
@@ -831,6 +874,62 @@ class CineVaultExoEngine(
         }
         _subtitleTracks.value = subList
         _hasSelectedSubtitle.value = anyTextSelected || _selectedExternalSubtitleId.value != null
+
+        // Ensure a sideloaded external subtitle stays selected even if an embedded MKV track had DEFAULT flag.
+        val extTarget = attachedExternalSubtitle
+        val slGroup = sideloadedGroup
+        if (extTarget != null && slGroup != null && sideloadedTrackIdx >= 0 && !sideloadedSelected) {
+            exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters.buildUpon()
+                .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                .setOverrideForType(TrackSelectionOverride(slGroup.mediaTrackGroup, sideloadedTrackIdx))
+                .build()
+        } else {
+            maybeAutoSelectPreferredExternalSubtitle()
+        }
+    }
+
+    private fun maybeAutoSelectPreferredExternalSubtitle() {
+        if (isReleased ||
+            didUserOverrideSubtitleInSession ||
+            didAutoSelectPreferredExternal ||
+            attachedExternalSubtitle != null ||
+            _isLoadingExternalSubtitle.value ||
+            preferredSubtitleLanguages.isEmpty() ||
+            exoPlayer.playbackState != Player.STATE_READY
+        ) {
+            return
+        }
+        val extList = _externalSubtitles.value
+        if (extList.isEmpty()) return
+
+        val bestEmbeddedRank = _subtitleTracks.value.minOfOrNull { track ->
+            val trackLang = track.languageCode?.takeIf { it.isNotBlank() && !it.equals("und", ignoreCase = true) }
+                ?: track.languageName
+            SubtitleLanguageHelper.preferredRank(trackLang, preferredSubtitleLanguages)
+        } ?: preferredSubtitleLanguages.size
+
+        var bestExt: SubtitleTrackItem? = null
+        var bestExtRank = preferredSubtitleLanguages.size
+        for (sub in extList) {
+            if (sub.id in attemptedAutoExternalIds) continue
+            val rank = SubtitleLanguageHelper.preferredRank(sub.language, preferredSubtitleLanguages)
+            if (rank < bestExtRank) {
+                bestExtRank = rank
+                bestExt = sub
+                if (rank == 0) break
+            }
+        }
+
+        // Always prefer external sources for the 1st preferred language (rank == 0),
+        // or whenever an external source matches as well or better than embedded tracks.
+        if (bestExt != null &&
+            bestExtRank < preferredSubtitleLanguages.size &&
+            (bestExtRank == 0 || bestExtRank <= bestEmbeddedRank)
+        ) {
+            attemptedAutoExternalIds.add(bestExt.id)
+            loadExternalSubtitle(bestExt, fromAutoSelect = true)
+        }
     }
 
     private data class TrackDisplayInfo(
@@ -998,9 +1097,16 @@ class CineVaultExoEngine(
     }
 
     fun selectSubtitleTrack(option: ExoTrackOption?) {
+        didUserOverrideSubtitleInSession = true
+        externalSubLoadJob?.cancel()
+        _isLoadingExternalSubtitle.value = false
+        attachedExternalSubtitle = null
+        cachedExternalSubtitleUri = null
+        cachedExternalSubtitleMime = null
+        _selectedExternalSubtitleId.value = null
+
         val builder = exoPlayer.trackSelectionParameters.buildUpon()
             .clearOverridesOfType(C.TRACK_TYPE_TEXT)
-        _selectedExternalSubtitleId.value = null
         if (option == null) {
             builder.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
             prefs.edit().putString(PREF_SUB_LANG, "off").apply()
@@ -1017,21 +1123,154 @@ class CineVaultExoEngine(
         exoPlayer.trackSelectionParameters = builder.build()
     }
 
-    fun loadExternalSubtitle(sub: SubtitleTrackItem) {
-        val posMs = exoPlayer.currentPosition.coerceAtLeast(0L)
-        val wasPlaying = exoPlayer.playWhenReady
-        attachedExternalSubtitle = sub
+    fun loadExternalSubtitle(sub: SubtitleTrackItem, fromAutoSelect: Boolean = false) {
+        if (isReleased) return
+        if (!fromAutoSelect) {
+            didUserOverrideSubtitleInSession = true
+        }
+        externalSubLoadJob?.cancel()
         _selectedExternalSubtitleId.value = sub.id
-        exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters.buildUpon()
-            .clearOverridesOfType(C.TRACK_TYPE_TEXT)
-            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+        _isLoadingExternalSubtitle.value = true
+        val displayLang = SubtitleLanguageHelper.displayName(sub.language)
+
+        externalSubLoadJob = scope.launch {
+            val resolved = withContext(Dispatchers.IO) {
+                runCatching { resolveAndCacheExternalSubtitle(sub) }
+            }
+            if (isReleased || _selectedExternalSubtitleId.value != sub.id) return@launch
+            _isLoadingExternalSubtitle.value = false
+
+            resolved.onSuccess { (localUri, mimeType) ->
+                val posMs = currentPositionMs()
+                val wasPlaying = exoPlayer.playWhenReady
+                attachedExternalSubtitle = sub
+                cachedExternalSubtitleUri = localUri
+                cachedExternalSubtitleMime = mimeType
+                exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters.buildUpon()
+                    .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+                    .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                    .build()
+                if (fromAutoSelect) {
+                    didAutoSelectPreferredExternal = true
+                } else {
+                    val normCode = SubtitleLanguageHelper.normalizeCode(sub.language)
+                        ?: sub.language.lowercase(Locale.US)
+                    prefs.edit().putString(PREF_SUB_LANG, normCode).apply()
+                }
+                prepareMediaItem(currentStreamUrl, sub, startPositionMs = posMs)
+                exoPlayer.setPlaybackSpeed(_playbackSpeed.value)
+                exoPlayer.playWhenReady = wasPlaying
+                exoPlayer.prepare()
+                showStatusBanner("Subtitles: $displayLang (${sub.addonName})")
+            }.onFailure { err ->
+                _selectedExternalSubtitleId.value = attachedExternalSubtitle?.id
+                if (!fromAutoSelect) {
+                    showStatusBanner("Subtitle load failed: ${err.localizedMessage ?: "Network error"}")
+                } else if (attemptedAutoExternalIds.size < 3) {
+                    maybeAutoSelectPreferredExternalSubtitle()
+                }
+            }
+        }
+    }
+
+    private fun inferExternalSubtitleMime(sub: SubtitleTrackItem): String {
+        val hint = sub.formatHint?.lowercase(Locale.US)
+        val lower = "${sub.url.substringBefore('?')} ${sub.label.orEmpty()}".lowercase(Locale.US)
+        return when {
+            hint == "vtt" || lower.contains(".vtt") -> MimeTypes.TEXT_VTT
+            hint == "ass" || hint == "ssa" || lower.contains(".ass") || lower.contains(".ssa") -> MimeTypes.TEXT_SSA
+            else -> MimeTypes.APPLICATION_SUBRIP
+        }
+    }
+
+    private fun resolveAndCacheExternalSubtitle(sub: SubtitleTrackItem): Pair<String, String> {
+        val httpClient = CineVaultApplication.instance.baseOkHttpClient.newBuilder()
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(20, TimeUnit.SECONDS)
+            .callTimeout(25, TimeUnit.SECONDS)
             .build()
-        prefs.edit().putString(PREF_SUB_LANG, sub.language.lowercase(Locale.US)).apply()
-        prepareMediaItem(currentStreamUrl, sub, startPositionMs = posMs)
-        exoPlayer.setPlaybackSpeed(_playbackSpeed.value)
-        exoPlayer.playWhenReady = wasPlaying
-        exoPlayer.prepare()
-        showStatusBanner("Loaded ${sub.language} Subtitles (${sub.addonName})")
+        val req = Request.Builder()
+            .url(sub.url)
+            .header("User-Agent", "CineVaultTV/1.0")
+            .build()
+
+        val (rawBytes, contentType, contentDisp) = httpClient.newCall(req).execute().use { res ->
+            if (!res.isSuccessful) {
+                throw IOException("HTTP ${res.code}")
+            }
+            val bytes = res.body?.bytes() ?: throw IOException("Empty subtitle file")
+            if (bytes.isEmpty()) throw IOException("Empty subtitle file")
+            Triple(
+                bytes,
+                res.header("Content-Type")?.lowercase(Locale.US).orEmpty(),
+                res.header("Content-Disposition")?.lowercase(Locale.US).orEmpty()
+            )
+        }
+
+        var payloadBytes = rawBytes
+        var extractedEntryName = ""
+        if (rawBytes.size >= 4 &&
+            rawBytes[0] == 0x50.toByte() &&
+            rawBytes[1] == 0x4B.toByte() &&
+            rawBytes[2] == 0x03.toByte() &&
+            rawBytes[3] == 0x04.toByte()
+        ) {
+            ZipInputStream(ByteArrayInputStream(rawBytes)).use { zis ->
+                var bestBytes: ByteArray? = null
+                var bestName = ""
+                var entry = zis.nextEntry
+                while (entry != null) {
+                    if (!entry.isDirectory) {
+                        val nameLower = entry.name.lowercase(Locale.US)
+                        if (nameLower.endsWith(".ass") ||
+                            nameLower.endsWith(".ssa") ||
+                            nameLower.endsWith(".vtt") ||
+                            nameLower.endsWith(".srt")
+                        ) {
+                            bestBytes = zis.readBytes()
+                            bestName = nameLower
+                            break
+                        } else if (bestBytes == null) {
+                            bestBytes = zis.readBytes()
+                            bestName = nameLower
+                        }
+                    }
+                    zis.closeEntry()
+                    entry = zis.nextEntry
+                }
+                if (bestBytes != null && bestBytes.isNotEmpty()) {
+                    payloadBytes = bestBytes
+                    extractedEntryName = bestName
+                }
+            }
+        }
+
+        val headSample = payloadBytes.copyOfRange(0, minOf(payloadBytes.size, 1024))
+            .toString(Charsets.UTF_8)
+            .trimStart('\uFEFF', ' ', '\t', '\r', '\n')
+        val hints = "$extractedEntryName $contentType $contentDisp ${sub.formatHint.orEmpty()} ${sub.url}".lowercase(Locale.US)
+        val (ext, mimeType) = when {
+            headSample.startsWith("WEBVTT", ignoreCase = true) ||
+                hints.contains("text/vtt") ||
+                hints.contains(".vtt") -> "vtt" to MimeTypes.TEXT_VTT
+            headSample.contains("[Script Info]", ignoreCase = true) ||
+                headSample.contains("[V4+ Styles]", ignoreCase = true) ||
+                hints.contains("text/x-ssa") ||
+                hints.contains(".ass") ||
+                hints.contains(".ssa") -> "ass" to MimeTypes.TEXT_SSA
+            else -> "srt" to MimeTypes.APPLICATION_SUBRIP
+        }
+
+        val cacheDir = File(appContext.cacheDir, "cinevault_ext_subs").apply { mkdirs() }
+        cacheDir.listFiles()?.let { files ->
+            if (files.size > 16) {
+                files.sortedBy { it.lastModified() }.dropLast(12).forEach { runCatching { it.delete() } }
+            }
+        }
+        val fileKey = UUID.nameUUIDFromBytes(sub.url.toByteArray()).toString()
+        val outFile = File(cacheDir, "$fileKey.$ext")
+        outFile.writeBytes(payloadBytes)
+        return Uri.fromFile(outFile).toString() to mimeType
     }
 
     private fun persistCurrentProgress(force: Boolean) {
@@ -1053,6 +1292,7 @@ class CineVaultExoEngine(
         flashJob?.cancel()
         bannerJob?.cancel()
         countdownJob?.cancel()
+        externalSubLoadJob?.cancel()
         scope.cancel()
         mediaSession.release()
         exoPlayer.release()
@@ -1062,6 +1302,7 @@ class CineVaultExoEngine(
     companion object {
         val SUPPORTED_PLAYBACK_SPEEDS = listOf(0.75f, 1.0f, 1.25f, 1.5f, 2.0f)
         private const val UP_NEXT_CREDITS_WINDOW_SEC = 30
+        private const val EXT_SUB_TRACK_ID_PREFIX = "cinevault_ext:"
         private const val PREF_AUDIO_LANG = "preferred_audio_lang"
         private const val PREF_SUB_LANG = "preferred_sub_lang"
     }

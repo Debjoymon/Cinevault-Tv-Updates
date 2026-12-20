@@ -78,16 +78,20 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -102,8 +106,17 @@ import com.cinevault.tv.network.SetupAddonInfo
 import com.cinevault.tv.player.AudioDecoderMode
 import com.cinevault.tv.player.LibassRenderMode
 import com.cinevault.tv.player.SOURCE_LANGUAGE_OPTIONS
+import com.cinevault.tv.player.SUBTITLE_BG_COLOR_PRESETS
+import com.cinevault.tv.player.SUBTITLE_EDGE_COLOR_PRESETS
+import com.cinevault.tv.player.SUBTITLE_LANGUAGE_OPTIONS
+import com.cinevault.tv.player.SUBTITLE_TEXT_COLOR_PRESETS
 import com.cinevault.tv.player.SourceExcludeTag
 import com.cinevault.tv.player.SourceSortPriority
+import com.cinevault.tv.player.SubtitleColorPreset
+import com.cinevault.tv.player.SubtitleEdgeStyle
+import com.cinevault.tv.player.SubtitleFontOption
+import com.cinevault.tv.player.SubtitleLanguageHelper
+import com.cinevault.tv.player.SubtitleStyleConfig
 import com.cinevault.tv.player.isFfmpegExtensionAvailable
 import com.cinevault.tv.player.isLibassAvailable
 import com.cinevault.tv.ui.components.CineChip
@@ -151,6 +164,10 @@ fun SettingsScreen() {
     val sourceFilterConfig by sourceFilterStore.config.collectAsState()
     val libassEnabled by subtitleStore.libassEnabled.collectAsState()
     val libassRenderMode by subtitleStore.renderMode.collectAsState()
+    val preferredSubLanguages by subtitleStore.preferredLanguages.collectAsState()
+    val subtitlesOffByDefault by subtitleStore.subtitlesOffByDefault.collectAsState()
+    val onlyShowPreferredSubtitles by subtitleStore.onlyShowPreferredLanguages.collectAsState()
+    val subtitleStyleConfig by subtitleStore.styleConfig.collectAsState()
     val ffmpegAvailable = remember { isFfmpegExtensionAvailable() }
     val libassAvailable = remember { isLibassAvailable() }
     val savedApiKey by tmdb.userApiKey.collectAsState()
@@ -167,6 +184,11 @@ fun SettingsScreen() {
     var isInstallingAddon by remember { mutableStateOf(false) }
     var addonFeedback by remember { mutableStateOf<String?>(null) }
     var addonFeedbackOk by remember { mutableStateOf(true) }
+
+    var subAddonUrlInput by remember { mutableStateOf("") }
+    var isInstallingSubAddon by remember { mutableStateOf(false) }
+    var subAddonFeedback by remember { mutableStateOf<String?>(null) }
+    var subAddonFeedbackOk by remember { mutableStateOf(true) }
 
     val companionServer = remember {
         CompanionSetupServer(
@@ -238,8 +260,15 @@ fun SettingsScreen() {
             SettingsCategory.APPEARANCE ->
                 if (activeLayoutMode == AppLayoutMode.MOBILE) "Mobile Touch" else "Android TV"
             SettingsCategory.PLAYBACK -> {
-                val subPart = if (libassEnabled) "libass ${libassRenderMode.shortLabel}" else "Standard subs"
-                "${audioDecoderMode.shortLabel} · $subPart"
+                val subLangPart = when {
+                    preferredSubLanguages.isNotEmpty() -> {
+                        val langs = preferredSubLanguages.joinToString(", ") { SubtitleLanguageHelper.displayName(it) }
+                        if (onlyShowPreferredSubtitles) "$langs (Only)" else langs
+                    }
+                    subtitlesOffByDefault -> "Subs Off"
+                    else -> if (libassEnabled) "libass ${libassRenderMode.shortLabel}" else "Standard subs"
+                }
+                "${audioDecoderMode.shortLabel} · $subLangPart"
             }
             SettingsCategory.SOURCES -> {
                 val ap = if (sourceFilterConfig.autoPlayFirstSource) "Auto-play ON" else "Picker"
@@ -747,6 +776,456 @@ fun SettingsScreen() {
                     color = if (libassAvailable) Color(0xFF81C784) else CineTextSecondary,
                     fontSize = 12.sp
                 )
+
+                Spacer(modifier = Modifier.height(4.dp))
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "Preferred subtitle language (tap in priority order)",
+                        color = CineTextPrimary,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (preferredSubLanguages.isNotEmpty()) {
+                        Text(
+                            text = "Clear",
+                            color = CineAccentRed,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .clickable { subtitleStore.clearPreferredLanguages() }
+                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    CineChip(
+                        text = "Remember Last",
+                        isSelected = preferredSubLanguages.isEmpty() && !subtitlesOffByDefault,
+                        onClick = { subtitleStore.setPreferredLanguagesMode(rememberLast = true) }
+                    )
+                    CineChip(
+                        text = "Off (Manual)",
+                        isSelected = preferredSubLanguages.isEmpty() && subtitlesOffByDefault,
+                        onClick = { subtitleStore.setPreferredLanguagesMode(rememberLast = false) }
+                    )
+                    SUBTITLE_LANGUAGE_OPTIONS.forEach { langOpt ->
+                        val rankIdx = preferredSubLanguages.indexOfFirst { it.equals(langOpt.code, ignoreCase = true) }
+                        val isSelected = rankIdx >= 0
+                        CineChip(
+                            text = if (isSelected) "${rankIdx + 1}. ${langOpt.label}" else langOpt.label,
+                            isSelected = isSelected,
+                            onClick = { subtitleStore.togglePreferredLanguage(langOpt.code) }
+                        )
+                    }
+                }
+
+                var onlyPreferredSubFocused by remember { mutableStateOf(false) }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .tvFocusHighlight(
+                            isFocused = onlyPreferredSubFocused,
+                            shape = RoundedCornerShape(12.dp),
+                            glowColor = Color.White,
+                            focusedScale = 1.02f,
+                            focusedElevation = 0.dp,
+                            restingElevation = 0.dp,
+                            cornerRadius = 12.dp
+                        )
+                        .background(CineSurface, RoundedCornerShape(12.dp))
+                        .border(
+                            width = if (onlyPreferredSubFocused) 2.dp else 0.dp,
+                            color = if (onlyPreferredSubFocused) Color.White else Color.Transparent,
+                            shape = RoundedCornerShape(12.dp)
+                        )
+                        .onFocusChanged { onlyPreferredSubFocused = it.hasFocus }
+                        .clickable { subtitleStore.setOnlyShowPreferredLanguages(!onlyShowPreferredSubtitles) }
+                        .defaultMinSize(minHeight = if (isMobile) 64.dp else 72.dp)
+                        .padding(horizontal = 16.dp, vertical = 14.dp)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .wrapContentHeight()
+                    ) {
+                        Text(
+                            text = "Only show preferred language subtitles",
+                            color = CineTextPrimary,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = when {
+                                onlyShowPreferredSubtitles && preferredSubLanguages.isNotEmpty() ->
+                                    "On — hides subtitles in other languages from the player's Subtitles list"
+                                onlyShowPreferredSubtitles ->
+                                    "On — select at least one preferred language above to filter the player's Subtitles list"
+                                else ->
+                                    "Off — shows all available embedded and external subtitle languages in the player"
+                            },
+                            color = CineTextSecondary,
+                            fontSize = 14.sp
+                        )
+                    }
+                    Switch(
+                        checked = onlyShowPreferredSubtitles,
+                        onCheckedChange = { enabled -> subtitleStore.setOnlyShowPreferredLanguages(enabled) },
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = Color.White,
+                            checkedTrackColor = CineAccentRed
+                        )
+                    )
+                }
+
+                val subSummaryText = when {
+                    preferredSubLanguages.isNotEmpty() -> {
+                        val chain = preferredSubLanguages.joinToString(" → ") { SubtitleLanguageHelper.displayName(it) }
+                        val firstLang = SubtitleLanguageHelper.displayName(preferredSubLanguages.first())
+                        val filterNote = if (onlyShowPreferredSubtitles) {
+                            " · Showing only preferred languages in player."
+                        } else {
+                            ""
+                        }
+                        "Priority: $chain · Auto-selects external $firstLang source when available (falls back in priority order)$filterNote"
+                    }
+                    subtitlesOffByDefault -> "Subtitles stay off by default until you turn them on in the player."
+                    else -> "Remembers whichever subtitle track you selected last in the player."
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(CineSurface)
+                        .border(1.dp, CineBorder, RoundedCornerShape(10.dp))
+                        .padding(horizontal = 14.dp, vertical = 10.dp)
+                ) {
+                    Text(
+                        text = subSummaryText,
+                        color = CineTextSecondary,
+                        fontSize = 12.sp,
+                        lineHeight = 17.sp
+                    )
+                }
+            }
+        }
+
+        // Pro Subtitle Appearance & Position Card
+        item {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(CineCard)
+                    .border(1.dp, CineBorder, RoundedCornerShape(16.dp))
+                    .padding(cardPad)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Default.Subtitles, contentDescription = null, tint = CineAccentRed)
+                        Text(
+                            text = "Subtitle Appearance & Position",
+                            color = CineTextPrimary,
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    if (!subtitleStyleConfig.isDefault) {
+                        CineTVButton(
+                            text = "Reset",
+                            onClick = { subtitleStore.resetStyleConfig() }
+                        )
+                    }
+                }
+
+                Text(
+                    text = "Customize subtitle size, text color & opacity, background box, edge style, font, and upper/lower screen position.",
+                    color = CineTextSecondary,
+                    fontSize = 13.sp
+                )
+
+                // Live Cinema Subtitle Preview Box
+                val previewHeight = if (isMobile) 170.dp else 200.dp
+                val posRatio = (subtitleStyleConfig.verticalPositionPercent.coerceIn(0, 80) / 100f)
+                val previewBottomPad = (previewHeight * posRatio).coerceIn(6.dp, previewHeight - 54.dp)
+                val previewFontSp = (14f * (subtitleStyleConfig.fontSizePercent / 100f)).coerceIn(9f, 26f).sp
+                val previewTextColor = subtitleStyleConfig.textPreset.toComposeColor(subtitleStyleConfig.textOpacityPercent)
+                val previewBgColor = if (subtitleStyleConfig.backgroundOpacityPercent <= 0) {
+                    Color.Transparent
+                } else {
+                    subtitleStyleConfig.backgroundPreset.toComposeColor(subtitleStyleConfig.backgroundOpacityPercent)
+                }
+                val previewEdgeColor = subtitleStyleConfig.edgePreset.toComposeColor(
+                    subtitleStyleConfig.textOpacityPercent.coerceAtLeast(65)
+                )
+                val previewShadow = when (subtitleStyleConfig.edgeStyle) {
+                    SubtitleEdgeStyle.NONE -> null
+                    SubtitleEdgeStyle.OUTLINE -> Shadow(color = previewEdgeColor, offset = Offset(0f, 0f), blurRadius = 4f)
+                    SubtitleEdgeStyle.DROP_SHADOW -> Shadow(color = previewEdgeColor, offset = Offset(2.5f, 2.5f), blurRadius = 5f)
+                    SubtitleEdgeStyle.RAISED -> Shadow(color = previewEdgeColor, offset = Offset(-1.5f, -1.5f), blurRadius = 3f)
+                    SubtitleEdgeStyle.DEPRESSED -> Shadow(color = previewEdgeColor, offset = Offset(1.5f, 1.5f), blurRadius = 3f)
+                }
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(previewHeight)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(Color(0xFF0E131D), Color(0xFF1A2233), Color(0xFF0A0D14))
+                            )
+                        )
+                        .border(1.dp, CineBorder, RoundedCornerShape(12.dp))
+                        .padding(horizontal = 16.dp)
+                ) {
+                    Text(
+                        text = "Live Preview · Size ${subtitleStyleConfig.fontSizePercent}% · Pos ${subtitleStyleConfig.verticalPositionPercent}%",
+                        color = Color.White.copy(alpha = 0.55f),
+                        fontSize = 11.sp,
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(top = 10.dp)
+                    )
+                    Box(
+                        contentAlignment = Alignment.BottomCenter,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(bottom = previewBottomPad, top = 28.dp)
+                    ) {
+                        Text(
+                            text = "The night is darkest just before the dawn.\nAnd I promise you, the dawn is coming.",
+                            textAlign = TextAlign.Center,
+                            style = TextStyle(
+                                color = previewTextColor,
+                                fontSize = previewFontSp,
+                                fontFamily = subtitleStyleConfig.fontOption.toComposeFontFamily(),
+                                fontWeight = if (subtitleStyleConfig.fontOption == SubtitleFontOption.BOLD) {
+                                    FontWeight.Bold
+                                } else {
+                                    FontWeight.Medium
+                                },
+                                shadow = previewShadow,
+                                lineHeight = previewFontSp * 1.28f
+                            ),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(previewBgColor)
+                                .padding(horizontal = 10.dp, vertical = 5.dp)
+                        )
+                    }
+                }
+
+                // Size Controls
+                Text(
+                    text = "Text size (${subtitleStyleConfig.fontSizePercent}%)",
+                    color = CineTextPrimary,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    CineChip(
+                        text = "−10%",
+                        isSelected = false,
+                        onClick = { subtitleStore.setFontSizePercent(subtitleStyleConfig.fontSizePercent - 10) }
+                    )
+                    CineChip(
+                        text = "+10%",
+                        isSelected = false,
+                        onClick = { subtitleStore.setFontSizePercent(subtitleStyleConfig.fontSizePercent + 10) }
+                    )
+                    listOf(
+                        75 to "75% Small",
+                        100 to "100% Normal",
+                        125 to "125% Large",
+                        150 to "150% XL",
+                        180 to "180% XXL"
+                    ).forEach { (sizeVal, label) ->
+                        CineChip(
+                            text = label,
+                            isSelected = subtitleStyleConfig.fontSizePercent == sizeVal,
+                            onClick = { subtitleStore.setFontSizePercent(sizeVal) }
+                        )
+                    }
+                }
+
+                // Vertical Position Controls (Upper <-> Lower)
+                Text(
+                    text = "Vertical position (${subtitleStyleConfig.verticalPositionPercent}% from bottom)",
+                    color = CineTextPrimary,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    CineChip(
+                        text = "Lower ↓",
+                        isSelected = false,
+                        onClick = { subtitleStore.setVerticalPositionPercent(subtitleStyleConfig.verticalPositionPercent - 5) }
+                    )
+                    CineChip(
+                        text = "Upper ↑",
+                        isSelected = false,
+                        onClick = { subtitleStore.setVerticalPositionPercent(subtitleStyleConfig.verticalPositionPercent + 5) }
+                    )
+                    listOf(
+                        2 to "Very Low (2%)",
+                        6 to "Bottom (6%)",
+                        16 to "Raised (16%)",
+                        42 to "Middle (42%)",
+                        74 to "Upper (74%)"
+                    ).forEach { (posVal, label) ->
+                        CineChip(
+                            text = label,
+                            isSelected = subtitleStyleConfig.verticalPositionPercent == posVal,
+                            onClick = { subtitleStore.setVerticalPositionPercent(posVal) }
+                        )
+                    }
+                }
+
+                // Text Color & Opacity
+                Text(
+                    text = "Text color & opacity (${subtitleStyleConfig.textOpacityPercent}%)",
+                    color = CineTextPrimary,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    SUBTITLE_TEXT_COLOR_PRESETS.forEach { preset ->
+                        SubtitleColorSwatchChip(
+                            preset = preset,
+                            isSelected = subtitleStyleConfig.textColorId == preset.id,
+                            onClick = { subtitleStore.setTextColor(preset.id) }
+                        )
+                    }
+                }
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    listOf(50, 75, 90, 100).forEach { op ->
+                        CineChip(
+                            text = "Text $op%",
+                            isSelected = subtitleStyleConfig.textOpacityPercent == op,
+                            onClick = { subtitleStore.setTextOpacityPercent(op) }
+                        )
+                    }
+                }
+
+                // Background Color & Opacity
+                Text(
+                    text = "Background & opacity (${if (subtitleStyleConfig.backgroundOpacityPercent == 0) "Off" else "${subtitleStyleConfig.backgroundOpacityPercent}%"})",
+                    color = CineTextPrimary,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    SUBTITLE_BG_COLOR_PRESETS.forEach { preset ->
+                        SubtitleColorSwatchChip(
+                            preset = preset,
+                            isSelected = subtitleStyleConfig.backgroundColorId == preset.id &&
+                                subtitleStyleConfig.backgroundOpacityPercent > 0,
+                            onClick = { subtitleStore.setBackgroundColor(preset.id) }
+                        )
+                    }
+                }
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    listOf(0, 25, 55, 75, 90, 100).forEach { op ->
+                        CineChip(
+                            text = if (op == 0) "Bg Off (0%)" else "Bg $op%",
+                            isSelected = subtitleStyleConfig.backgroundOpacityPercent == op,
+                            onClick = { subtitleStore.setBackgroundOpacityPercent(op) }
+                        )
+                    }
+                }
+
+                // Edge / Outline & Font
+                Text(
+                    text = "Edge style & outline color",
+                    color = CineTextPrimary,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    SubtitleEdgeStyle.entries.forEach { edge ->
+                        CineChip(
+                            text = edge.label,
+                            isSelected = subtitleStyleConfig.edgeStyle == edge,
+                            onClick = { subtitleStore.setEdgeStyle(edge) }
+                        )
+                    }
+                }
+                if (subtitleStyleConfig.edgeStyle != SubtitleEdgeStyle.NONE) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        SUBTITLE_EDGE_COLOR_PRESETS.forEach { edgeCol ->
+                            SubtitleColorSwatchChip(
+                                preset = edgeCol,
+                                isSelected = subtitleStyleConfig.edgeColorId == edgeCol.id,
+                                onClick = { subtitleStore.setEdgeColor(edgeCol.id) }
+                            )
+                        }
+                    }
+                }
+
+                Text(
+                    text = "Font style",
+                    color = CineTextPrimary,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    SubtitleFontOption.entries.forEach { fontOpt ->
+                        CineChip(
+                            text = fontOpt.label,
+                            isSelected = subtitleStyleConfig.fontOption == fontOpt,
+                            onClick = { subtitleStore.setFontOption(fontOpt) }
+                        )
+                    }
+                }
             }
         }
 
@@ -1332,7 +1811,11 @@ fun SettingsScreen() {
                     }
                 }
 
-                addons.forEach { addon ->
+                val streamAddonsList = remember(addons) {
+                    addons.filter { it.supportsStreams || !it.supportsSubtitles }
+                }
+
+                streamAddonsList.forEach { addon ->
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(14.dp),
@@ -1392,6 +1875,246 @@ fun SettingsScreen() {
                             contentDescription = "Remove addon",
                             onClick = { store.removeAddon(addon.installKey) }
                         )
+                    }
+                }
+            }
+        }
+
+        // External Subtitle Stremio Addons Card (SubSource, OpenSubtitles, SubDL, etc.)
+        item {
+            val subtitleAddonsList = remember(addons) {
+                addons.filter { it.supportsSubtitles }
+            }
+            Column(
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(CineCard)
+                    .border(1.dp, CineBorder, RoundedCornerShape(16.dp))
+                    .padding(cardPad)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Icon(Icons.Default.Subtitles, contentDescription = null, tint = CineAccentRed)
+                    Text("External Subtitle Addons (Stremio)", color = CineTextPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                }
+
+                Text(
+                    text = "Add subtitle Stremio addon manifest URLs (such as SubSource, OpenSubtitles, or SubDL). Matching subtitles appear in the player's Audio & Subtitles menu and follow your preferred subtitle language.",
+                    color = CineTextSecondary,
+                    fontSize = 13.sp
+                )
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    var subAddonFieldFocused by remember { mutableStateOf(false) }
+                    val subAddonFieldShape = RoundedCornerShape(12.dp)
+                    OutlinedTextField(
+                        value = subAddonUrlInput,
+                        onValueChange = { subAddonUrlInput = it },
+                        placeholder = { Text("https://subsource.strem.top/.../manifest.json", color = CineTextSecondary) },
+                        singleLine = true,
+                        shape = subAddonFieldShape,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                        keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedContainerColor = CineSurface,
+                            unfocusedContainerColor = CineSurface,
+                            focusedTextColor = CineTextPrimary,
+                            unfocusedTextColor = CineTextPrimary,
+                            focusedBorderColor = Color.White,
+                            unfocusedBorderColor = CineBorder,
+                            cursorColor = CineAccentRed
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .tvFocusHighlight(
+                                isFocused = subAddonFieldFocused,
+                                shape = subAddonFieldShape,
+                                glowColor = Color.White,
+                                focusedScale = 1.015f,
+                                focusedElevation = 14.dp,
+                                restingElevation = 0.dp,
+                                cornerRadius = 12.dp,
+                                pulseGlow = false
+                            )
+                            .onFocusChanged { subAddonFieldFocused = it.isFocused }
+                    )
+
+                    CineTVIconButton(
+                        icon = Icons.Default.ContentPaste,
+                        contentDescription = "Paste subtitle addon URL from clipboard",
+                        onClick = {
+                            val pasted = clipboard.getText()?.text?.trim().orEmpty()
+                            if (pasted.isNotEmpty()) {
+                                subAddonUrlInput = pasted
+                                subAddonFeedbackOk = true
+                                subAddonFeedback = "Pasted subtitle addon manifest URL from clipboard."
+                            } else {
+                                subAddonFeedbackOk = false
+                                subAddonFeedback = "Clipboard is empty."
+                            }
+                        }
+                    )
+
+                    if (!isMobile) {
+                        CineTVButton(
+                            text = if (isInstallingSubAddon) "Installing..." else "Install",
+                            isPrimary = true,
+                            enabled = !isInstallingSubAddon && subAddonUrlInput.trim().isNotEmpty(),
+                            onClick = {
+                                isInstallingSubAddon = true
+                                subAddonFeedback = null
+                                scope.launch {
+                                    try {
+                                        val fetched = AddonService.fetchManifest(subAddonUrlInput)
+                                        store.installAddon(fetched.manifestUrl, fetched.baseUrl, fetched.manifest)
+                                        val hasSubs = fetched.manifest.resources.any { it.equals("subtitles", ignoreCase = true) }
+                                        subAddonFeedbackOk = hasSubs
+                                        subAddonFeedback = if (hasSubs) {
+                                            "Installed ${fetched.manifest.name} (v${fetched.manifest.version}) · Subtitles ready."
+                                        } else {
+                                            "Installed ${fetched.manifest.name}, but its manifest does not list a 'subtitles' resource."
+                                        }
+                                        subAddonUrlInput = ""
+                                    } catch (e: Exception) {
+                                        subAddonFeedbackOk = false
+                                        subAddonFeedback = e.localizedMessage ?: "Failed to install subtitle addon."
+                                    }
+                                    isInstallingSubAddon = false
+                                }
+                            }
+                        )
+                    }
+                }
+
+                if (isMobile) {
+                    CineTVButton(
+                        text = if (isInstallingSubAddon) "Installing..." else "Install Subtitle Addon",
+                        isPrimary = true,
+                        enabled = !isInstallingSubAddon && subAddonUrlInput.trim().isNotEmpty(),
+                        onClick = {
+                            isInstallingSubAddon = true
+                            subAddonFeedback = null
+                            scope.launch {
+                                try {
+                                    val fetched = AddonService.fetchManifest(subAddonUrlInput)
+                                    store.installAddon(fetched.manifestUrl, fetched.baseUrl, fetched.manifest)
+                                    val hasSubs = fetched.manifest.resources.any { it.equals("subtitles", ignoreCase = true) }
+                                    subAddonFeedbackOk = hasSubs
+                                    subAddonFeedback = if (hasSubs) {
+                                        "Installed ${fetched.manifest.name} (v${fetched.manifest.version}) · Subtitles ready."
+                                    } else {
+                                        "Installed ${fetched.manifest.name}, but its manifest does not list a 'subtitles' resource."
+                                    }
+                                    subAddonUrlInput = ""
+                                } catch (e: Exception) {
+                                    subAddonFeedbackOk = false
+                                    subAddonFeedback = e.localizedMessage ?: "Failed to install subtitle addon."
+                                }
+                                isInstallingSubAddon = false
+                            }
+                        }
+                    )
+                }
+
+                subAddonFeedback?.let { msg ->
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 36.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (subAddonFeedbackOk) Icons.Default.CheckCircle else Icons.Default.Warning,
+                            contentDescription = null,
+                            tint = if (subAddonFeedbackOk) Color(0xFF4CAF50) else Color(0xFFCF6679),
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = msg,
+                            color = if (subAddonFeedbackOk) Color(0xFF4CAF50) else Color(0xFFCF6679),
+                            fontSize = 13.sp,
+                            modifier = Modifier
+                                .weight(1f)
+                                .wrapContentHeight()
+                        )
+                    }
+                }
+
+                if (subtitleAddonsList.isEmpty()) {
+                    Text(
+                        text = "No subtitle addons installed yet. Paste a manifest.json URL above or use Companion QR Setup below.",
+                        color = CineTextSecondary,
+                        fontSize = 12.sp
+                    )
+                } else {
+                    subtitleAddonsList.forEach { addon ->
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(CineSurface)
+                                .defaultMinSize(minHeight = if (isMobile) 64.dp else 72.dp)
+                                .padding(horizontal = 16.dp, vertical = 12.dp)
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .wrapContentHeight()
+                            ) {
+                                Text(
+                                    text = addon.manifest.name,
+                                    color = CineTextPrimary,
+                                    fontSize = 16.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                val typesText = addon.manifest.types.takeIf { it.isNotEmpty() }?.joinToString(", ") ?: "movie, series"
+                                Text(
+                                    text = "v${addon.manifest.version} · Subtitles · $typesText",
+                                    color = CineTextSecondary,
+                                    fontSize = 14.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+
+                            var subSwitchFocused by remember { mutableStateOf(false) }
+                            Switch(
+                                checked = addon.enabled,
+                                onCheckedChange = { store.toggleAddon(addon.installKey) },
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = Color.White,
+                                    checkedTrackColor = CineAccentRed
+                                ),
+                                modifier = Modifier
+                                    .tvFocusHighlight(
+                                        isFocused = subSwitchFocused,
+                                        shape = RoundedCornerShape(50),
+                                        glowColor = Color.White,
+                                        focusedScale = 1.05f,
+                                        focusedElevation = 12.dp,
+                                        restingElevation = 0.dp,
+                                        isPill = true,
+                                        pulseGlow = false
+                                    )
+                                    .onFocusChanged { subSwitchFocused = it.isFocused }
+                            )
+
+                            CineTVIconButton(
+                                icon = Icons.Default.Delete,
+                                contentDescription = "Remove subtitle addon",
+                                onClick = { store.removeAddon(addon.installKey) }
+                            )
+                        }
                     }
                 }
             }
@@ -1617,8 +2340,8 @@ private enum class SettingsCategory(
         icon = Icons.Default.Tv
     ),
     PLAYBACK(
-        title = "Playback & Audio",
-        description = "Configure audio decoder priority and HDMI passthrough.",
+        title = "Playback, Audio & Subtitles",
+        description = "Configure audio decoder priority, HDMI passthrough, libass renderer, and preferred subtitle language.",
         icon = Icons.Default.Audiotrack
     ),
     SOURCES(
@@ -1628,7 +2351,7 @@ private enum class SettingsCategory(
     ),
     ADDONS_API(
         title = "Addons & API",
-        description = "Manage your TMDB key, Stremio stream addons, and phone QR setup.",
+        description = "Manage your TMDB key, Stremio stream & subtitle addons, and phone QR setup.",
         icon = Icons.Default.Extension
     ),
     ABOUT(
@@ -1986,3 +2709,63 @@ private fun OpenSourceLicencesDialog(onDismiss: () -> Unit) {
         }
     }
 }
+
+@Composable
+private fun SubtitleColorSwatchChip(
+    preset: SubtitleColorPreset,
+    isSelected: Boolean,
+    onClick: () -> Unit
+) {
+    var focused by remember { mutableStateOf(false) }
+    val chipShape = RoundedCornerShape(50)
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier
+            .tvFocusHighlight(
+                isFocused = focused,
+                shape = chipShape,
+                glowColor = Color.White,
+                focusedScale = 1.05f,
+                focusedElevation = 10.dp,
+                restingElevation = 0.dp,
+                isPill = true,
+                pulseGlow = false
+            )
+            .clip(chipShape)
+            .background(
+                when {
+                    isSelected -> CineAccentRed.copy(alpha = 0.22f)
+                    focused -> CineSurface
+                    else -> CineObsidian
+                }
+            )
+            .border(
+                width = if (focused) 2.dp else 1.dp,
+                color = when {
+                    focused -> Color.White
+                    isSelected -> CineAccentRed
+                    else -> CineBorder
+                },
+                shape = chipShape
+            )
+            .onFocusChanged { focused = it.isFocused }
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 8.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(13.dp)
+                .clip(CircleShape)
+                .background(preset.toComposeColor(100))
+                .border(1.dp, Color.White.copy(alpha = 0.65f), CircleShape)
+        )
+        Text(
+            text = preset.label,
+            color = if (isSelected || focused) Color.White else CineTextSecondary,
+            fontSize = 13.sp,
+            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+        )
+    }
+}
+
