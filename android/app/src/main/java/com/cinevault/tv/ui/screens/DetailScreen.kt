@@ -5,10 +5,12 @@ package com.cinevault.tv.ui.screens
 import android.view.ViewGroup
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.ExperimentalSharedTransitionApi
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -1857,14 +1859,14 @@ private fun MoreLikeThisCardTV(
     val matchPercent = item.voteAverage?.takeIf { it > 0.0 }?.let { (it * 10.0).toInt().coerceIn(50, 99) }
     val certBadge = enrichment?.certification?.takeIf { it.isNotBlank() } ?: "HD"
 
-    val borderColor by animateColorAsState(
+    val borderColor: Color by animateColorAsState(
         targetValue = if (isCardFocused || isAddFocused) Color.White else Color.White.copy(alpha = 0.06f),
-        animationSpec = tween(durationMillis = 150),
+        animationSpec = tween<Color>(durationMillis = 150),
         label = "mltBorderColor"
     )
-    val borderWidth by animateDpAsState(
+    val borderWidth: Dp by animateDpAsState(
         targetValue = if (isCardFocused || isAddFocused) 2.dp else 0.75.dp,
-        animationSpec = tween(durationMillis = 150),
+        animationSpec = tween<Dp>(durationMillis = 150),
         label = "mltBorderWidth"
     )
 
