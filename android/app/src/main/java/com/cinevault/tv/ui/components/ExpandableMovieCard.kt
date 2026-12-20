@@ -114,6 +114,7 @@ import com.cinevault.tv.model.MediaItem
 import com.cinevault.tv.model.PlaybackProgressItem
 import com.cinevault.tv.player.TrailerPreviewPlayerHolder
 import com.cinevault.tv.ui.theme.AppLayoutMode
+import com.cinevault.tv.ui.theme.CineAccentRed
 import com.cinevault.tv.ui.theme.CineBorder
 import com.cinevault.tv.ui.theme.CineCard
 import com.cinevault.tv.ui.theme.CineGold
@@ -284,16 +285,16 @@ fun ExpandableMovieCard(
 
     val progressFraction = progressItem?.progressFraction ?: 0.0
     val isCompleted = libraryEntry?.isWatched == true || progressFraction >= 0.92
-    val cardShape = RoundedCornerShape(14.dp)
+    val cardShape = RoundedCornerShape(8.dp)
 
     val borderColor by animateColorAsState(
         targetValue = if (isBaseFocused || isCardHovered) Color.White else CineBorder,
-        animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+        animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing),
         label = "expandCardBorderColor"
     )
     val borderWidth by animateDpAsState(
-        targetValue = if (isBaseFocused) 3.dp else 1.dp,
-        animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+        targetValue = if (isBaseFocused) 2.dp else 1.dp,
+        animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing),
         label = "expandCardBorderWidth"
     )
     val captionColor by animateColorAsState(
@@ -413,7 +414,7 @@ fun ExpandableMovieCard(
                                 .fillMaxHeight()
                                 .fillMaxWidth(progressFraction.toFloat())
                                 .clip(RoundedCornerShape(50))
-                                .background(accentColor)
+                                .background(CineAccentRed)
                         )
                     }
                 }
@@ -447,15 +448,10 @@ fun ExpandableMovieCard(
                 ),
                 border = ClickableSurfaceDefaults.border(
                     border = Border(BorderStroke(borderWidth, borderColor)),
-                    focusedBorder = Border(BorderStroke(3.dp, Color.White))
+                    focusedBorder = Border(BorderStroke(2.dp, Color.White))
                 ),
                 scale = ClickableSurfaceDefaults.scale(focusedScale = 1.05f),
-                glow = ClickableSurfaceDefaults.glow(
-                    focusedGlow = Glow(
-                        elevation = 16.dp,
-                        elevationColor = accentColor.copy(alpha = 0.40f)
-                    )
-                ),
+                glow = ClickableSurfaceDefaults.glow(focusedGlow = Glow.None),
                 modifier = anchorTrackModifier
             ) {
                 posterBoxContent()

@@ -5,20 +5,21 @@ import androidx.compose.ui.graphics.Color
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.darkColorScheme
 
-val CineObsidian = Color(0xFF07070A)
-val CineCard = Color(0xFF0E0E13)
-val CineSurface = Color(0xFF15151C)
-val CineGold = Color(0xFFD4AF63)
-val CineGoldMuted = Color(0x26D4AF63)
-val CineTextPrimary = Color(0xFFF4F1EA)
-val CineTextSecondary = Color(0xFFA6A095)
-val CineBorder = Color(0x14FFFFFF)
+val CineObsidian = Color(0xFF000000)
+val CineCard = Color(0xFF141414)
+val CineSurface = Color(0xFF1F1F1F)
+val CineGold = Color(0xFFFFFFFF)
+val CineGoldMuted = Color(0x26FFFFFF)
+val CineAccentRed = Color(0xFFE50914)
+val CineTextPrimary = Color(0xFFFFFFFF)
+val CineTextSecondary = Color(0xFFB3B3B3)
+val CineBorder = Color(0x1FFFFFFF)
 
 private val CineVaultDarkScheme = darkColorScheme(
     primary = CineGold,
     onPrimary = CineObsidian,
-    secondary = CineGold,
-    onSecondary = CineObsidian,
+    secondary = CineAccentRed,
+    onSecondary = Color.White,
     background = CineObsidian,
     onBackground = CineTextPrimary,
     surface = CineCard,

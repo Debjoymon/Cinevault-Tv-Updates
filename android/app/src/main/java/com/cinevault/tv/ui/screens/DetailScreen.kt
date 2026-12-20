@@ -136,6 +136,7 @@ import com.cinevault.tv.ui.components.CineTVButton
 import com.cinevault.tv.ui.components.PosterFallbackBox
 import com.cinevault.tv.ui.components.TVStartBringIntoViewSpec
 import com.cinevault.tv.ui.theme.AppLayoutMode
+import com.cinevault.tv.ui.theme.CineAccentRed
 import com.cinevault.tv.ui.theme.CineBorder
 import com.cinevault.tv.ui.theme.CineCard
 import com.cinevault.tv.ui.theme.CineGold
@@ -1329,7 +1330,7 @@ fun DetailScreen(
                                                 modifier = Modifier
                                                     .fillMaxWidth()
                                                     .aspectRatio(16f / 9f)
-                                                    .clip(RoundedCornerShape(12.dp))
+                                                    .clip(RoundedCornerShape(8.dp))
                                                     .background(CineCard)
                                             )
                                             Box(
@@ -1945,7 +1946,7 @@ private fun EpisodeCardTV(
 ) {
     val context = LocalContext.current
     var isFocused by remember { mutableStateOf(false) }
-    val cardShape = RoundedCornerShape(12.dp)
+    val cardShape = RoundedCornerShape(8.dp)
     val episodeImageRequest = remember(ep.stillURL) {
         ep.stillURL?.let { url ->
             ImageRequest.Builder(context)
@@ -1974,8 +1975,8 @@ private fun EpisodeCardTV(
             borderColor = CineBorder,
             glowColor = CineGold,
             focusedScale = 1.05f,
-            focusedElevation = 18.dp,
-            cornerRadius = 12.dp,
+            focusedElevation = 0.dp,
+            cornerRadius = 8.dp,
             onFocusStateChange = { isFocused = it },
             modifier = modifier
                 .fillMaxWidth()
@@ -2050,7 +2051,7 @@ private fun EpisodeCardTV(
                                 .fillMaxHeight()
                                 .fillMaxWidth(progressFraction.toFloat())
                                 .clip(RoundedCornerShape(50))
-                                .background(CineGold)
+                                .background(CineAccentRed)
                         )
                     }
                 }

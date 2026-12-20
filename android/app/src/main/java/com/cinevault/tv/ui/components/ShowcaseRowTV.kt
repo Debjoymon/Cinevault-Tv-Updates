@@ -16,10 +16,12 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -29,6 +31,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material3.Icon
@@ -98,6 +101,7 @@ import com.cinevault.tv.data.TrailerSource
 import com.cinevault.tv.model.MediaItem
 import com.cinevault.tv.model.PlaybackProgressItem
 import com.cinevault.tv.player.TrailerPreviewPlayerHolder
+import com.cinevault.tv.ui.theme.CineAccentRed
 import com.cinevault.tv.ui.theme.CineCard
 import com.cinevault.tv.ui.theme.CineGold
 import com.cinevault.tv.ui.theme.CineObsidian
@@ -286,7 +290,7 @@ fun ShowcaseRowTV(
     val nodeWInt = (rankLeadPx + expandedWPx).roundToInt().coerceAtLeast(1)
     val cardHInt = cardHPx.roundToInt().coerceAtLeast(1)
     val cornerRadiusPx = with(density) { 8.dp.toPx() }
-    val focusStrokePx = with(density) { 3.dp.toPx() }
+    val focusStrokePx = with(density) { 2.5.dp.toPx() }
     val restingStrokePx = with(density) { 1.dp.toPx() }
     val progressHeightPx = with(density) { 3.5.dp.toPx() }
 
@@ -429,17 +433,40 @@ fun ShowcaseRowTV(
                 .height(SHOWCASE_ROW_TITLE_HEIGHT)
                 .padding(horizontal = horizontalPadding)
         ) {
-            Text(
-                text = row.title,
-                color = Color.White,
-                fontSize = 18.sp,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.graphicsLayer {
                     alpha = 0.72f + 0.28f * rowExpandProvider().coerceIn(0f, 1f)
                 }
-            )
+            ) {
+                if (row.isRanked) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(CineAccentRed)
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                    ) {
+                        Text(
+                            text = "TOP 10",
+                            color = Color.White,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Black,
+                            letterSpacing = 0.5.sp,
+                            maxLines = 1
+                        )
+                    }
+                }
+                Text(
+                    text = row.title,
+                    color = Color.White,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = (-0.4).sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
 
         val visibleCols = remember(visibleRange.first, visibleRange.last) {
@@ -747,7 +774,7 @@ private fun ShowcaseCardNode(
                         size = Size(curW, progressHeightPx)
                     )
                     drawRect(
-                        color = CineGold,
+                        color = CineAccentRed,
                         topLeft = Offset(0f, topY),
                         size = Size(curW * progressFraction.coerceAtLeast(0.03f), progressHeightPx)
                     )
@@ -1095,69 +1122,6 @@ fun ShowcaseMetadataPanel(
         val certification = currentMeta?.certification?.takeIf { it.isNotBlank() }
         val rating = currentItem.voteAverage?.takeIf { it > 0.0 }
 
-        val metaLine = buildAnnotatedString {
-            var hasAny = false
-            fun appendDot() {
-                if (hasAny) {
-                    withStyle(SpanStyle(color = CineTextSecondary.copy(alpha = 0.55f))) {
-                        append("  •  ")
-                    }
-                }
-                hasAny = true
-            }
-
-            if (isContinueWatching && currentProgress != null) {
-                val resumeLabel = if (currentProgress.season != null && currentProgress.episode != null) {
-                    "S${currentProgress.season} E${currentProgress.episode}"
-                } else {
-                    "Resume"
-                }
-                appendDot()
-                withStyle(SpanStyle(color = CineGold, fontWeight = FontWeight.SemiBold)) {
-                    append(resumeLabel)
-                }
-                appendDot()
-                withStyle(SpanStyle(color = CineTextPrimary.copy(alpha = 0.88f))) {
-                    append(currentProgress.formattedRemaining)
-                }
-                if (currentItem.year.isNotEmpty()) {
-                    appendDot()
-                    withStyle(SpanStyle(color = CineTextSecondary)) { append(currentItem.year) }
-                }
-                if (primaryGenre != null) {
-                    appendDot()
-                    withStyle(SpanStyle(color = CineTextSecondary)) { append(primaryGenre) }
-                }
-                if (certification != null) {
-                    appendDot()
-                    withStyle(SpanStyle(color = CineTextSecondary)) { append(certification) }
-                }
-            } else {
-                if (primaryGenre != null) {
-                    appendDot()
-                    withStyle(SpanStyle(color = CineTextSecondary)) { append(primaryGenre) }
-                }
-                if (currentItem.year.isNotEmpty()) {
-                    appendDot()
-                    withStyle(SpanStyle(color = CineTextSecondary)) { append(currentItem.year) }
-                }
-                if (runtimeOrSeasons != null) {
-                    appendDot()
-                    withStyle(SpanStyle(color = CineTextSecondary)) { append(runtimeOrSeasons) }
-                }
-                if (certification != null) {
-                    appendDot()
-                    withStyle(SpanStyle(color = CineTextSecondary)) { append(certification) }
-                }
-                if (rating != null) {
-                    appendDot()
-                    withStyle(SpanStyle(color = CineGold, fontWeight = FontWeight.SemiBold)) {
-                        append("★ ${currentItem.formattedRating}")
-                    }
-                }
-            }
-        }
-
         val synopsis = currentMeta?.overview?.takeIf { it.isNotBlank() }
             ?: currentItem.overview?.takeIf { it.isNotBlank() }
             ?: if (isContinueWatching && currentProgress?.episodeTitle?.isNotBlank() == true) {
@@ -1170,17 +1134,72 @@ fun ShowcaseMetadataPanel(
             verticalArrangement = Arrangement.spacedBy(6.dp),
             modifier = Modifier.fillMaxWidth()
         ) {
-            Text(
-                text = metaLine,
-                fontSize = 13.sp,
-                lineHeight = 18.sp,
-                fontWeight = FontWeight.Medium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                if (isContinueWatching && currentProgress != null) {
+                    val resumeLabel = if (currentProgress.season != null && currentProgress.episode != null) {
+                        "S${currentProgress.season} E${currentProgress.episode}"
+                    } else {
+                        "Resume"
+                    }
+                    Text(
+                        text = resumeLabel,
+                        color = Color.White,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1
+                    )
+                    Text(
+                        text = currentProgress.formattedRemaining,
+                        color = CineTextSecondary,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1
+                    )
+                } else {
+                    if (rating != null) {
+                        Text(
+                            text = "★ ${currentItem.formattedRating}",
+                            color = Color.White,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1
+                        )
+                    }
+                }
+                if (currentItem.year.isNotEmpty()) {
+                    ShowcaseMetaTag(text = currentItem.year)
+                }
+                if (certification != null) {
+                    ShowcaseMetaTag(text = certification, highlighted = true)
+                }
+                ShowcaseMetaTag(text = "HD")
+                if (runtimeOrSeasons != null) {
+                    Text(
+                        text = runtimeOrSeasons,
+                        color = CineTextSecondary,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1
+                    )
+                }
+                if (primaryGenre != null) {
+                    Text(
+                        text = primaryGenre,
+                        color = CineTextSecondary,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
             Text(
                 text = synopsis,
-                color = CineTextPrimary.copy(alpha = 0.90f),
+                color = CineTextPrimary.copy(alpha = 0.88f),
                 fontSize = 14.sp,
                 lineHeight = 20.sp,
                 maxLines = 3,
@@ -1189,4 +1208,27 @@ fun ShowcaseMetadataPanel(
             )
         }
     }
+}
+
+@Composable
+private fun ShowcaseMetaTag(
+    text: String,
+    highlighted: Boolean = false
+) {
+    Text(
+        text = text,
+        color = if (highlighted) Color.White else CineTextSecondary,
+        fontSize = 10.sp,
+        fontWeight = FontWeight.SemiBold,
+        letterSpacing = 0.2.sp,
+        maxLines = 1,
+        modifier = Modifier
+            .clip(RoundedCornerShape(3.dp))
+            .border(
+                width = 1.dp,
+                color = if (highlighted) Color.White.copy(alpha = 0.42f) else Color.White.copy(alpha = 0.22f),
+                shape = RoundedCornerShape(3.dp)
+            )
+            .padding(horizontal = 5.dp, vertical = 1.dp)
+    )
 }

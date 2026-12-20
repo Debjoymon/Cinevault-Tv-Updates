@@ -34,10 +34,12 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -76,6 +78,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
@@ -104,6 +107,7 @@ import com.cinevault.tv.ui.screens.SeeAllScreen
 import com.cinevault.tv.ui.screens.SettingsScreen
 import com.cinevault.tv.ui.screens.WatchScreen
 import com.cinevault.tv.ui.theme.AppLayoutMode
+import com.cinevault.tv.ui.theme.CineAccentRed
 import com.cinevault.tv.ui.theme.CineCard
 import com.cinevault.tv.ui.theme.CineGold
 import com.cinevault.tv.ui.theme.CineObsidian
@@ -153,9 +157,9 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         WindowCompat.setDecorFitsSystemWindows(window, false)
         @Suppress("DEPRECATION")
-        window.statusBarColor = AndroidColor.parseColor("#07070A")
+        window.statusBarColor = AndroidColor.parseColor("#000000")
         @Suppress("DEPRECATION")
-        window.navigationBarColor = AndroidColor.parseColor("#0E0E13")
+        window.navigationBarColor = AndroidColor.parseColor("#141414")
         WindowCompat.getInsetsController(window, window.decorView)?.apply {
             isAppearanceLightStatusBars = false
             isAppearanceLightNavigationBars = false
@@ -458,18 +462,36 @@ fun CineVaultTVRoot(
                                     }
                                 }
                             } else {
-                                Column(modifier = Modifier.fillMaxSize()) {
-                                    CineTopNavBarTV(
-                                        activeTab = activeTab,
-                                        tabFocusRequesters = navTabFocusRequesters,
-                                        onTabAttachmentChanged = { tab, attached ->
-                                            if (attached) attachedNavTabs.add(tab) else attachedNavTabs.remove(tab)
-                                        },
-                                        onSelectTab = { activeTab = it },
-                                        onMoveDown = ::moveDownFromTopNav
-                                    )
-                                    Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                                if (isHomeTab) {
+                                    Box(modifier = Modifier.fillMaxSize()) {
                                         ActiveTabContent()
+                                        CineTopNavBarTV(
+                                            activeTab = activeTab,
+                                            overHeroBackdrop = true,
+                                            tabFocusRequesters = navTabFocusRequesters,
+                                            onTabAttachmentChanged = { tab, attached ->
+                                                if (attached) attachedNavTabs.add(tab) else attachedNavTabs.remove(tab)
+                                            },
+                                            onSelectTab = { activeTab = it },
+                                            onMoveDown = ::moveDownFromTopNav,
+                                            modifier = Modifier.align(Alignment.TopCenter)
+                                        )
+                                    }
+                                } else {
+                                    Column(modifier = Modifier.fillMaxSize()) {
+                                        CineTopNavBarTV(
+                                            activeTab = activeTab,
+                                            overHeroBackdrop = false,
+                                            tabFocusRequesters = navTabFocusRequesters,
+                                            onTabAttachmentChanged = { tab, attached ->
+                                                if (attached) attachedNavTabs.add(tab) else attachedNavTabs.remove(tab)
+                                            },
+                                            onSelectTab = { activeTab = it },
+                                            onMoveDown = ::moveDownFromTopNav
+                                        )
+                                        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                                            ActiveTabContent()
+                                        }
                                     }
                                 }
                             }
@@ -717,25 +739,46 @@ private fun OfflineStatusBanner(isMobile: Boolean) {
 @Composable
 private fun CineTopNavBarTV(
     activeTab: TopTab,
+    overHeroBackdrop: Boolean,
     tabFocusRequesters: Map<TopTab, FocusRequester>,
     onTabAttachmentChanged: (TopTab, Boolean) -> Unit,
     onSelectTab: (TopTab) -> Unit,
-    onMoveDown: () -> Boolean
+    onMoveDown: () -> Boolean,
+    modifier: Modifier = Modifier
 ) {
-    val activePillColor = Color(0xFF2B2B33)
-    val focusedPillColor = Color(0xFF34343E)
-    val inactiveTint = Color.White.copy(alpha = 0.72f)
+    val focusedFrostedColor = Color.White.copy(alpha = 0.14f)
+    val inactiveTint = Color.White.copy(alpha = 0.70f)
     val settingsRequester = tabFocusRequesters.getValue(TopTab.SETTINGS)
     val searchRequester = tabFocusRequesters.getValue(TopTab.SEARCH)
     val textTabs = remember {
         listOf(TopTab.HOME, TopTab.SHOWS, TopTab.MOVIES, TopTab.BROWSE, TopTab.LIBRARY)
     }
+    val scrimBrush = remember {
+        Brush.verticalGradient(
+            colorStops = arrayOf(
+                0.0f to Color.Black.copy(alpha = 0.86f),
+                0.55f to Color.Black.copy(alpha = 0.48f),
+                1.0f to Color.Transparent
+            )
+        )
+    }
+
+    val barBackgroundModifier = if (overHeroBackdrop) {
+        Modifier.background(scrimBrush)
+    } else {
+        Modifier.background(CineObsidian)
+    }
 
     Box(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
-            .background(CineObsidian)
-            .padding(start = 48.dp, end = 48.dp, top = 27.dp, bottom = 8.dp)
+            .then(barBackgroundModifier)
+            .padding(
+                start = 48.dp,
+                end = 48.dp,
+                top = 24.dp,
+                bottom = if (overHeroBackdrop) 22.dp else 8.dp
+            )
             .onPreviewKeyEvent { event ->
                 if (event.type == KeyEventType.KeyDown && event.key == Key.DirectionDown) {
                     onMoveDown()
@@ -754,8 +797,8 @@ private fun CineTopNavBarTV(
         CineInteractiveSurface(
             onClick = { onSelectTab(TopTab.SETTINGS) },
             shape = RoundedCornerShape(6.dp),
-            containerColor = if (settingsSelected) CineGold else CineSurface,
-            focusedContainerColor = if (settingsSelected) CineGold else focusedPillColor,
+            containerColor = if (settingsSelected) CineGold else Color.White.copy(alpha = 0.12f),
+            focusedContainerColor = if (settingsSelected) CineGold else focusedFrostedColor,
             borderWidth = 0.dp,
             borderColor = Color.Transparent,
             glowColor = Color.Transparent,
@@ -777,13 +820,13 @@ private fun CineTopNavBarTV(
                 Icon(
                     imageVector = Icons.Default.Settings,
                     contentDescription = TopTab.SETTINGS.label,
-                    tint = if (settingsSelected) CineObsidian else CineGold,
+                    tint = if (settingsSelected) CineObsidian else Color.White,
                     modifier = Modifier.size(19.dp)
                 )
             }
         }
 
-        // Center: Circular Search icon + clean pill navigation tabs.
+        // Center: Circular Search icon + clean underlined navigation tabs.
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -799,8 +842,8 @@ private fun CineTopNavBarTV(
             CineInteractiveSurface(
                 onClick = { onSelectTab(TopTab.SEARCH) },
                 shape = CircleShape,
-                containerColor = if (searchSelected) activePillColor else Color.Transparent,
-                focusedContainerColor = focusedPillColor,
+                containerColor = if (searchSelected) Color.White.copy(alpha = 0.12f) else Color.Transparent,
+                focusedContainerColor = focusedFrostedColor,
                 borderWidth = 0.dp,
                 borderColor = Color.Transparent,
                 glowColor = Color.Transparent,
@@ -842,16 +885,16 @@ private fun CineTopNavBarTV(
 
                 CineInteractiveSurface(
                     onClick = { onSelectTab(tab) },
-                    shape = RoundedCornerShape(50),
-                    containerColor = if (selected) activePillColor else Color.Transparent,
-                    focusedContainerColor = focusedPillColor,
+                    shape = RoundedCornerShape(6.dp),
+                    containerColor = Color.Transparent,
+                    focusedContainerColor = focusedFrostedColor,
                     borderWidth = 0.dp,
                     borderColor = Color.Transparent,
                     glowColor = Color.Transparent,
-                    focusedScale = 1.05f,
+                    focusedScale = 1.04f,
                     focusedElevation = 0.dp,
                     restingElevation = 0.dp,
-                    isPill = true,
+                    cornerRadius = 6.dp,
                     onFocusStateChange = { tabFocused = it },
                     modifier = Modifier
                         .focusRequester(requester)
@@ -861,27 +904,52 @@ private fun CineTopNavBarTV(
                             right = rightRequester
                         }
                 ) {
-                    Text(
-                        text = tab.label,
-                        color = if (selected || tabFocused) Color.White else inactiveTint,
-                        fontSize = 15.sp,
-                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                        maxLines = 1,
-                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp)
-                    )
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 7.dp)
+                    ) {
+                        Text(
+                            text = tab.label,
+                            color = if (selected || tabFocused) Color.White else inactiveTint,
+                            fontSize = 15.sp,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            maxLines = 1
+                        )
+                        Box(
+                            modifier = Modifier
+                                .padding(top = 3.dp)
+                                .width(22.dp)
+                                .height(2.dp)
+                                .clip(RoundedCornerShape(50))
+                                .background(if (selected) Color.White else Color.Transparent)
+                        )
+                    }
                 }
             }
         }
 
-        // Right: CineVault gold serif monogram.
-        Text(
-            text = "CV",
-            color = CineGold,
-            fontSize = 24.sp,
-            fontFamily = FontFamily.Serif,
-            fontWeight = FontWeight.Bold,
-            letterSpacing = (-0.5).sp,
+        // Right: Minimal red ribbon mark + bold geometric wordmark.
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(7.dp),
             modifier = Modifier.align(Alignment.CenterEnd)
-        )
+        ) {
+            Box(
+                modifier = Modifier
+                    .width(4.dp)
+                    .height(18.dp)
+                    .clip(RoundedCornerShape(1.5.dp))
+                    .background(CineAccentRed)
+            )
+            Text(
+                text = "CINEVAULT",
+                color = Color.White,
+                fontSize = 14.sp,
+                fontFamily = FontFamily.SansSerif,
+                fontWeight = FontWeight.Black,
+                letterSpacing = 1.4.sp,
+                maxLines = 1
+            )
+        }
     }
 }

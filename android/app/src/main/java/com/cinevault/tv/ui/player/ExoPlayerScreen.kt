@@ -138,6 +138,7 @@ import com.cinevault.tv.ui.components.CineTVButton
 import com.cinevault.tv.ui.components.CineTVIconButton
 import com.cinevault.tv.ui.components.tvFocusHighlight
 import com.cinevault.tv.ui.theme.AppLayoutMode
+import com.cinevault.tv.ui.theme.CineAccentRed
 import com.cinevault.tv.ui.theme.CineBorder
 import com.cinevault.tv.ui.theme.CineCard
 import com.cinevault.tv.ui.theme.CineGold
@@ -1058,7 +1059,7 @@ private fun PlayPauseHeroButton(
 ) {
     var isFocused by remember { mutableStateOf(false) }
     val borderColor by animateColorAsState(
-        targetValue = if (isFocused) Color.White else Color.Transparent,
+        targetValue = if (isFocused) CineAccentRed else CineAccentRed.copy(alpha = 0.7f),
         animationSpec = tween(durationMillis = 180),
         label = "heroPlayBorderColor"
     )
@@ -1066,13 +1067,13 @@ private fun PlayPauseHeroButton(
     CineInteractiveSurface(
         onClick = onClick,
         shape = CircleShape,
-        containerColor = CineGold,
-        focusedContainerColor = CineGold,
-        borderWidth = if (isFocused) 3.dp else 0.dp,
+        containerColor = Color.White,
+        focusedContainerColor = Color.White,
+        borderWidth = if (isFocused) 3.dp else 2.dp,
         borderColor = borderColor,
-        glowColor = CineGold,
+        glowColor = CineAccentRed,
         focusedScale = 1.05f,
-        focusedElevation = 24.dp,
+        focusedElevation = 0.dp,
         isCircle = true,
         onFocusStateChange = { isFocused = it },
         modifier = Modifier
@@ -1116,11 +1117,11 @@ private fun TVSeekBarSection(
     val shownTime = if (isDragging && duration > 0.0) dragFraction * duration else currentTime
 
     val barHeight by animateDpAsState(
-        targetValue = if (barFocused || isDragging || isHovered) 10.dp else 6.dp,
-        animationSpec = tween(durationMillis = 180),
+        targetValue = if (barFocused || isDragging || isHovered) 6.dp else 4.dp,
+        animationSpec = tween(durationMillis = 160),
         label = "seekBarHeight"
     )
-    val thumbSize = if (barFocused || isDragging || isHovered) 16.dp else 10.dp
+    val thumbSize = if (barFocused || isDragging || isHovered) 14.dp else 10.dp
     val thumbRadiusPx = with(LocalDensity.current) { (thumbSize / 2).toPx() }
 
     Row(
@@ -1221,18 +1222,18 @@ private fun TVSeekBarSection(
                     .tvFocusHighlight(
                         isFocused = barFocused,
                         shape = RoundedCornerShape(50),
-                        glowColor = CineGold,
-                        focusedScale = 1.015f,
-                        focusedElevation = 12.dp,
+                        glowColor = CineAccentRed,
+                        focusedScale = 1.01f,
+                        focusedElevation = 0.dp,
                         restingElevation = 0.dp,
                         isPill = true,
                         pulseGlow = false
                     )
                     .clip(RoundedCornerShape(50))
-                    .background(Color.White.copy(alpha = 0.25f))
+                    .background(Color.White.copy(alpha = 0.22f))
                     .border(
-                        width = if (barFocused) 1.5.dp else 0.dp,
-                        color = if (barFocused) Color.White else Color.Transparent,
+                        width = if (barFocused) 1.dp else 0.dp,
+                        color = if (barFocused) Color.White.copy(alpha = 0.7f) else Color.Transparent,
                         shape = RoundedCornerShape(50)
                     )
             ) {
@@ -1241,7 +1242,7 @@ private fun TVSeekBarSection(
                         .fillMaxHeight()
                         .fillMaxWidth(activeFraction)
                         .clip(RoundedCornerShape(50))
-                        .background(CineGold)
+                        .background(CineAccentRed)
                 )
             }
 
@@ -1253,15 +1254,15 @@ private fun TVSeekBarSection(
                         .offset { IntOffset(xPx.roundToInt(), 0) }
                         .size(thumbSize)
                         .clip(CircleShape)
-                        .background(CineGold)
-                        .border(1.5.dp, Color.White, CircleShape)
+                        .background(Color.White)
+                        .border(1.dp, Color.Black.copy(alpha = 0.25f), CircleShape)
                 )
             }
         }
 
         Text(
             text = if (duration > 0.0) formatMediaTime(duration) else if (isPlaying) "LIVE" else "--:--",
-            color = if (duration <= 0.0 && isPlaying) CineGold else CineTextSecondary,
+            color = if (duration <= 0.0 && isPlaying) CineAccentRed else CineTextSecondary,
             fontFamily = FontFamily.Monospace,
             fontWeight = FontWeight.SemiBold,
             fontSize = if (isCompact) 12.sp else 14.sp
@@ -1355,7 +1356,7 @@ private fun AudioSubtitleSwitcherDialog(
         contentAlignment = Alignment.CenterEnd,
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.72f))
+            .background(Color.Black.copy(alpha = 0.56f))
             .pointerInput(Unit) { detectTapGestures { onDismiss() } }
     ) {
         val isNarrow = maxWidth < 600.dp
@@ -1363,8 +1364,8 @@ private fun AudioSubtitleSwitcherDialog(
             modifier = Modifier
                 .widthIn(min = 320.dp, max = 440.dp)
                 .fillMaxHeight()
-                .background(CineObsidian)
-                .border(1.dp, CineBorder)
+                .background(Color(0xE8181818))
+                .border(1.dp, Color.White.copy(alpha = 0.12f))
                 .pointerInput(Unit) { detectTapGestures { } }
                 .padding(if (isNarrow) 16.dp else 24.dp)
         ) {
@@ -1610,19 +1611,19 @@ private fun TrackRowItem(
     onClick: () -> Unit
 ) {
     var isFocused by remember { mutableStateOf(false) }
-    val rowShape = RoundedCornerShape(12.dp)
+    val rowShape = RoundedCornerShape(8.dp)
     val borderColor by animateColorAsState(
         targetValue = when {
-            isFocused -> CineGold
-            isSelected -> CineGold.copy(alpha = 0.75f)
+            isFocused -> Color.White
+            isSelected -> Color.White.copy(alpha = 0.72f)
             else -> CineBorder
         },
-        animationSpec = tween(durationMillis = 180),
+        animationSpec = tween(durationMillis = 160),
         label = "trackRowBorderColor"
     )
     val borderWidth by animateDpAsState(
-        targetValue = if (isFocused) 2.5.dp else if (isSelected) 1.5.dp else 1.dp,
-        animationSpec = tween(durationMillis = 180),
+        targetValue = if (isFocused) 2.dp else if (isSelected) 1.5.dp else 1.dp,
+        animationSpec = tween(durationMillis = 160),
         label = "trackRowBorderWidth"
     )
 
@@ -1633,10 +1634,10 @@ private fun TrackRowItem(
         focusedContainerColor = if (isSelected) CineGold.copy(alpha = 0.24f) else CineSurface,
         borderWidth = borderWidth,
         borderColor = borderColor,
-        glowColor = CineGold,
+        glowColor = Color.White,
         focusedScale = 1.02f,
-        focusedElevation = 10.dp,
-        cornerRadius = 12.dp,
+        focusedElevation = 0.dp,
+        cornerRadius = 8.dp,
         pulseGlow = false,
         onFocusStateChange = { isFocused = it },
         modifier = Modifier.fillMaxWidth()
@@ -1883,7 +1884,7 @@ private fun EpisodesDrawerDialog(
         contentAlignment = Alignment.CenterEnd,
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.72f))
+            .background(Color.Black.copy(alpha = 0.56f))
             .pointerInput(Unit) { detectTapGestures { onDismiss() } }
     ) {
         val isNarrow = maxWidth < 600.dp
@@ -1891,8 +1892,8 @@ private fun EpisodesDrawerDialog(
             modifier = Modifier
                 .widthIn(min = 320.dp, max = 460.dp)
                 .fillMaxHeight()
-                .background(CineObsidian)
-                .border(1.dp, CineBorder)
+                .background(Color(0xE8181818))
+                .border(1.dp, Color.White.copy(alpha = 0.12f))
                 .pointerInput(Unit) { detectTapGestures { } }
                 .padding(if (isNarrow) 16.dp else 24.dp)
         ) {
@@ -2018,18 +2019,18 @@ private fun EpisodeDrawerRowItem(
 ) {
     val context = LocalContext.current
     var isFocused by remember { mutableStateOf(false) }
-    val rowShape = RoundedCornerShape(12.dp)
+    val rowShape = RoundedCornerShape(8.dp)
     val borderColor by animateColorAsState(
         targetValue = when {
-            isFocused -> CineGold
-            isPlayingNow -> CineGold.copy(alpha = 0.78f)
+            isFocused -> Color.White
+            isPlayingNow -> CineAccentRed.copy(alpha = 0.85f)
             else -> CineBorder
         },
         animationSpec = tween(durationMillis = 160),
         label = "episodeRowBorderColor"
     )
     val borderWidth by animateDpAsState(
-        targetValue = if (isFocused) 2.5.dp else if (isPlayingNow) 1.5.dp else 1.dp,
+        targetValue = if (isFocused) 2.dp else if (isPlayingNow) 1.5.dp else 1.dp,
         animationSpec = tween(durationMillis = 160),
         label = "episodeRowBorderWidth"
     )
@@ -2052,14 +2053,14 @@ private fun EpisodeDrawerRowItem(
     CineInteractiveSurface(
         onClick = onClick,
         shape = rowShape,
-        containerColor = if (isPlayingNow) CineGold.copy(alpha = 0.14f) else CineCard,
-        focusedContainerColor = if (isPlayingNow) CineGold.copy(alpha = 0.22f) else CineSurface,
+        containerColor = if (isPlayingNow) CineAccentRed.copy(alpha = 0.14f) else CineCard,
+        focusedContainerColor = if (isPlayingNow) CineAccentRed.copy(alpha = 0.22f) else CineSurface,
         borderWidth = borderWidth,
         borderColor = borderColor,
-        glowColor = CineGold,
+        glowColor = Color.White,
         focusedScale = 1.02f,
-        focusedElevation = 10.dp,
-        cornerRadius = 12.dp,
+        focusedElevation = 0.dp,
+        cornerRadius = 8.dp,
         pulseGlow = false,
         onFocusStateChange = { isFocused = it },
         modifier = modifier.fillMaxWidth()
@@ -2111,12 +2112,12 @@ private fun EpisodeDrawerRowItem(
                             .align(Alignment.BottomStart)
                             .padding(4.dp)
                             .clip(RoundedCornerShape(4.dp))
-                            .background(CineGold)
+                            .background(CineAccentRed)
                             .padding(horizontal = 5.dp, vertical = 2.dp)
                     ) {
                         Text(
                             text = "PLAYING",
-                            color = CineObsidian,
+                            color = Color.White,
                             fontSize = 9.sp,
                             fontWeight = FontWeight.ExtraBold
                         )
@@ -2130,7 +2131,7 @@ private fun EpisodeDrawerRowItem(
             ) {
                 Text(
                     text = "${episode.episodeNumber}. ${episode.name}",
-                    color = if (isPlayingNow) CineGold else CineTextPrimary,
+                    color = Color.White,
                     fontSize = 14.sp,
                     fontWeight = if (isPlayingNow) FontWeight.Bold else FontWeight.SemiBold,
                     maxLines = 1,

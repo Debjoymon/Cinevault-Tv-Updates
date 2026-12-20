@@ -449,9 +449,9 @@ fun BrowseScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .aspectRatio(2f / 3f)
-                            .clip(RoundedCornerShape(14.dp))
+                            .clip(RoundedCornerShape(8.dp))
                             .background(CineCard)
-                            .border(1.dp, CineBorder.copy(alpha = 0.5f), RoundedCornerShape(14.dp))
+                            .border(1.dp, CineBorder.copy(alpha = 0.5f), RoundedCornerShape(8.dp))
                     )
                 }
             }
@@ -568,7 +568,7 @@ private fun MoodGenreHubCard(
     onClick: () -> Unit
 ) {
     val accent = Color(hub.accentHex)
-    val shape = RoundedCornerShape(12.dp)
+    val shape = RoundedCornerShape(8.dp)
     val brush = remember(isSelected, hub.accentHex) {
         Brush.horizontalGradient(
             colors = if (isSelected) {
@@ -585,11 +585,11 @@ private fun MoodGenreHubCard(
         containerColor = if (isSelected) accent.copy(alpha = 0.25f) else CineCard,
         focusedContainerColor = if (isSelected) accent.copy(alpha = 0.36f) else CineSurface,
         borderWidth = if (isSelected) 2.dp else 1.dp,
-        borderColor = if (isSelected) CineGold else accent.copy(alpha = 0.45f),
-        glowColor = CineGold,
+        borderColor = if (isSelected) Color.White else accent.copy(alpha = 0.45f),
+        glowColor = Color.White,
         focusedScale = 1.04f,
-        focusedElevation = 12.dp,
-        cornerRadius = 12.dp,
+        focusedElevation = 0.dp,
+        cornerRadius = 8.dp,
         pulseGlow = false,
         modifier = Modifier
             .width(if (compact) 152.dp else 174.dp)

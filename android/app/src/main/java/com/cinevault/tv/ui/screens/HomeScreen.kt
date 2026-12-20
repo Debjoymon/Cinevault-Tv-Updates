@@ -3,7 +3,10 @@
 package com.cinevault.tv.ui.screens
 
 import android.app.Activity
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -13,6 +16,7 @@ import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -63,11 +67,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -92,6 +99,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.compose.AsyncImagePainter
 import coil.compose.rememberAsyncImagePainter
+import coil.imageLoader
 import coil.request.CachePolicy
 import coil.request.ImageRequest
 import coil.size.Scale
@@ -114,6 +122,7 @@ import com.cinevault.tv.ui.components.Top10RankNumber
 import com.cinevault.tv.ui.components.showcaseCardKeyFor
 import com.cinevault.tv.ui.components.showcaseRowOffsetPx
 import com.cinevault.tv.ui.theme.AppLayoutMode
+import com.cinevault.tv.ui.theme.CineAccentRed
 import com.cinevault.tv.ui.theme.CineCard
 import com.cinevault.tv.ui.theme.CineGold
 import com.cinevault.tv.ui.theme.CineObsidian
@@ -122,6 +131,7 @@ import com.cinevault.tv.ui.theme.CineTextPrimary
 import com.cinevault.tv.ui.theme.CineTextSecondary
 import com.cinevault.tv.ui.theme.LocalAppLayoutMode
 import com.cinevault.tv.util.PerfLogger
+import com.cinevault.tv.util.PosterColorExtractor
 import com.cinevault.tv.viewmodel.HomeCategory
 import com.cinevault.tv.viewmodel.HomeRow
 import com.cinevault.tv.viewmodel.HomeViewModel
@@ -388,6 +398,50 @@ private fun TVShowcaseHomeContent(
         }
     }
 
+    // Soft ambient radial tint derived from the focused title's poster palette.
+    val activeRowObj = rows.getOrNull(safeActiveRow)
+    val activeColIdx = if (activeRowObj != null && activeRowObj.items.isNotEmpty()) {
+        (selectedColByRowId[activeRowObj.id] ?: 0).coerceIn(0, activeRowObj.items.lastIndex)
+    } else {
+        0
+    }
+    val activeTitleItem = activeRowObj?.items?.getOrNull(activeColIdx)
+    val activeTintKey = activeTitleItem?.let { "${it.resolvedMediaType.rawValue}:${it.id}" }
+    val activeTintUrl = activeTitleItem?.cardPosterURL ?: activeTitleItem?.cardBackdropURL
+    var targetAmbientColor by remember {
+        mutableStateOf(
+            activeTintKey?.let { key ->
+                PosterColorExtractor.cachedPalette(key)?.let { p ->
+                    lerp(p.primaryColor, p.accentColor, 0.24f).copy(alpha = 0.42f)
+                }
+            } ?: Color.Transparent
+        )
+    }
+    val ambientColorState = animateColorAsState(
+        targetValue = targetAmbientColor,
+        animationSpec = tween(durationMillis = 650, easing = FastOutSlowInEasing),
+        label = "homeAmbientBackdropTint"
+    )
+    LaunchedEffect(activeTintKey, activeTintUrl) {
+        val key = activeTintKey ?: return@LaunchedEffect
+        val cached = PosterColorExtractor.cachedPalette(key)
+        if (cached != null) {
+            targetAmbientColor = lerp(cached.primaryColor, cached.accentColor, 0.24f).copy(alpha = 0.42f)
+            return@LaunchedEffect
+        }
+        val url = activeTintUrl ?: return@LaunchedEffect
+        delay(220L)
+        val extracted = PosterColorExtractor.extractPalette(
+            context = context,
+            imageLoader = context.imageLoader,
+            cacheKey = key,
+            url = url
+        )
+        if (extracted != null) {
+            targetAmbientColor = lerp(extracted.primaryColor, extracted.accentColor, 0.24f).copy(alpha = 0.42f)
+        }
+    }
+
     // Single continuous vertical cursor driving BOTH row scrolling and row expansion in lockstep.
     val vPosAnim = remember { Animatable((initialRestore?.first ?: 0).toFloat()) }
     var lastAppliedSnap by remember { mutableIntStateOf(0) }
@@ -490,7 +544,27 @@ private fun TVShowcaseHomeContent(
         return
     }
 
-    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxSize()
+            .drawBehind {
+                drawRect(CineObsidian)
+                val ambient = ambientColorState.value
+                if (ambient.alpha > 0.005f) {
+                    drawRect(
+                        brush = Brush.radialGradient(
+                            colorStops = arrayOf(
+                                0.0f to ambient,
+                                0.50f to ambient.copy(alpha = ambient.alpha * 0.34f),
+                                1.0f to Color.Transparent
+                            ),
+                            center = Offset(size.width * 0.14f, size.height * 0.06f),
+                            radius = maxOf(size.width, size.height) * 0.92f
+                        )
+                    )
+                }
+            }
+    ) {
         DisposableEffect(Unit) {
             isStageAttached = true
             onDispose {
@@ -502,7 +576,7 @@ private fun TVShowcaseHomeContent(
 
         val density = LocalDensity.current
         val horizontalPadding = 48.dp
-        val topPadding = 6.dp
+        val topPadding = 76.dp
         val viewportWidth = maxWidth
         val viewportHeight = maxHeight
         val cardHeight = (viewportHeight * 0.51f).coerceIn(190.dp, 260.dp)
@@ -921,15 +995,38 @@ private fun MobileHomeContent(
 
         items(items = rows, key = { it.id }, contentType = { "mobile_row" }) { row ->
             Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                Text(
-                    text = row.title,
-                    color = CineTextPrimary,
-                    fontSize = 17.sp,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.padding(horizontal = 16.dp)
-                )
+                ) {
+                    if (row.isRanked) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(CineAccentRed)
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                        ) {
+                            Text(
+                                text = "TOP 10",
+                                color = Color.White,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Black,
+                                letterSpacing = 0.5.sp,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                    Text(
+                        text = row.title,
+                        color = CineTextPrimary,
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = (-0.35).sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
                 LazyRow(
                     contentPadding = PaddingValues(horizontal = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(if (row.isRanked) 8.dp else 10.dp)
@@ -954,7 +1051,7 @@ private fun MobileHomeContent(
                                     .build()
                             }
                         }
-                        val posterContent: @Composable () -> Unit = {
+                        val posterContent: @Composable BoxScope.() -> Unit = {
                             if (posterRequest != null) {
                                 val painter = rememberAsyncImagePainter(model = posterRequest)
                                 if (painter.state is AsyncImagePainter.State.Error) {
@@ -982,7 +1079,7 @@ private fun MobileHomeContent(
                                         modifier = Modifier
                                             .fillMaxHeight()
                                             .fillMaxWidth(fraction.coerceAtLeast(0.04f))
-                                            .background(CineGold)
+                                            .background(CineAccentRed)
                                     )
                                 }
                             }
@@ -1049,7 +1146,7 @@ private fun HomeSkeletonTV(isMobile: Boolean) {
         verticalArrangement = Arrangement.spacedBy(12.dp),
         modifier = Modifier
             .fillMaxSize()
-            .padding(start = hPad, end = hPad, top = 12.dp)
+            .padding(start = hPad, end = hPad, top = if (isMobile) 12.dp else 80.dp)
     ) {
         Box(
             modifier = Modifier

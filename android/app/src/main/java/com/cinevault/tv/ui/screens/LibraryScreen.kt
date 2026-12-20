@@ -205,9 +205,9 @@ fun LibraryScreen(
                                 horizontalArrangement = Arrangement.spacedBy(if (isMobile) 12.dp else 16.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(14.dp))
+                                    .clip(RoundedCornerShape(8.dp))
                                     .background(CineCard)
-                                    .border(1.dp, CineBorder, RoundedCornerShape(14.dp))
+                                    .border(1.dp, CineBorder, RoundedCornerShape(8.dp))
                                     .padding(14.dp)
                             ) {
                                 Box(

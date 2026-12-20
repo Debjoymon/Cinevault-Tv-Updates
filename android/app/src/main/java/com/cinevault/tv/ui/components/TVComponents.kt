@@ -110,6 +110,7 @@ import com.cinevault.tv.model.LibraryEntry
 import com.cinevault.tv.model.MediaItem
 import com.cinevault.tv.model.PlaybackProgressItem
 import com.cinevault.tv.ui.theme.AppLayoutMode
+import com.cinevault.tv.ui.theme.CineAccentRed
 import com.cinevault.tv.ui.theme.CineBorder
 import com.cinevault.tv.ui.theme.CineCard
 import com.cinevault.tv.ui.theme.CineGold
@@ -150,11 +151,11 @@ fun shimmerBrush(): Brush {
 fun Modifier.tvFocusHighlight(
     isFocused: Boolean,
     shape: Shape,
-    glowColor: Color = CineGold,
+    glowColor: Color = Color.White,
     focusedScale: Float = 1.05f,
-    focusedElevation: Dp = 16.dp,
-    restingElevation: Dp = 2.dp,
-    cornerRadius: Dp = 14.dp,
+    focusedElevation: Dp = 0.dp,
+    restingElevation: Dp = 0.dp,
+    cornerRadius: Dp = 8.dp,
     isCircle: Boolean = false,
     isPill: Boolean = false,
     pulseGlow: Boolean = false
@@ -162,24 +163,11 @@ fun Modifier.tvFocusHighlight(
     val scaleState = animateFloatAsState(
         targetValue = if (isFocused) focusedScale else 1f,
         animationSpec = spring(
-            dampingRatio = Spring.DampingRatioMediumBouncy,
+            dampingRatio = Spring.DampingRatioNoBouncy,
             stiffness = Spring.StiffnessMediumLow
         ),
         label = "tvFocusScale"
     )
-    val elevationState = animateDpAsState(
-        targetValue = if (isFocused) focusedElevation else restingElevation,
-        animationSpec = tween(durationMillis = 180),
-        label = "tvFocusElevation"
-    )
-    val glowStrengthState = animateFloatAsState(
-        targetValue = if (isFocused) 1f else 0f,
-        animationSpec = tween(durationMillis = 180),
-        label = "tvFocusGlowStrength"
-    )
-    val targetShape = shape
-    val resolvedAmbient = if (isFocused) glowColor.copy(alpha = 0.40f) else Color.Black
-    val resolvedSpot = if (isFocused) glowColor.copy(alpha = 0.50f) else Color.Black
 
     return this
         .zIndex(if (isFocused) 10f else 0f)
@@ -187,47 +175,9 @@ fun Modifier.tvFocusHighlight(
             val s = scaleState.value
             scaleX = s
             scaleY = s
-            shadowElevation = elevationState.value.toPx()
-            this.shape = targetShape
+            shadowElevation = 0f
+            this.shape = shape
             clip = false
-            ambientShadowColor = resolvedAmbient
-            spotShadowColor = resolvedSpot
-        }
-        .drawBehind {
-            val effectiveAlpha = glowStrengthState.value
-            if (glowColor.alpha > 0f && effectiveAlpha > 0.01f) {
-                if (isCircle) {
-                    val baseRadius = size.minDimension / 2f
-                    drawCircle(
-                        color = glowColor.copy(alpha = 0.18f * effectiveAlpha),
-                        radius = baseRadius + 6.dp.toPx(),
-                        style = Stroke(width = 8.dp.toPx())
-                    )
-                    drawCircle(
-                        color = glowColor.copy(alpha = 0.35f * effectiveAlpha),
-                        radius = baseRadius + 2.dp.toPx(),
-                        style = Stroke(width = 4.dp.toPx())
-                    )
-                } else {
-                    val radiusPx = if (isPill) size.minDimension / 2f else cornerRadius.toPx()
-                    val outerExpand = 5.dp.toPx()
-                    drawRoundRect(
-                        color = glowColor.copy(alpha = 0.16f * effectiveAlpha),
-                        topLeft = Offset(-outerExpand, -outerExpand),
-                        size = Size(size.width + outerExpand * 2f, size.height + outerExpand * 2f),
-                        cornerRadius = CornerRadius(radiusPx + outerExpand, radiusPx + outerExpand),
-                        style = Stroke(width = 8.dp.toPx())
-                    )
-                    val innerExpand = 2.dp.toPx()
-                    drawRoundRect(
-                        color = glowColor.copy(alpha = 0.35f * effectiveAlpha),
-                        topLeft = Offset(-innerExpand, -innerExpand),
-                        size = Size(size.width + innerExpand * 2f, size.height + innerExpand * 2f),
-                        cornerRadius = CornerRadius(radiusPx + innerExpand, radiusPx + innerExpand),
-                        style = Stroke(width = 4.dp.toPx())
-                    )
-                }
-            }
         }
 }
 
@@ -242,16 +192,16 @@ fun CineInteractiveSurface(
     modifier: Modifier = Modifier,
     onLongClick: (() -> Unit)? = null,
     enabled: Boolean = true,
-    shape: Shape = RoundedCornerShape(14.dp),
+    shape: Shape = RoundedCornerShape(8.dp),
     containerColor: Color = CineCard,
     focusedContainerColor: Color = containerColor,
     borderWidth: Dp = 1.dp,
     borderColor: Color = CineBorder,
-    glowColor: Color = CineGold,
+    glowColor: Color = Color.White,
     focusedScale: Float = 1.05f,
-    focusedElevation: Dp = 16.dp,
-    restingElevation: Dp = 2.dp,
-    cornerRadius: Dp = 14.dp,
+    focusedElevation: Dp = 0.dp,
+    restingElevation: Dp = 0.dp,
+    cornerRadius: Dp = 8.dp,
     isCircle: Boolean = false,
     isPill: Boolean = false,
     pulseGlow: Boolean = false,
@@ -272,8 +222,8 @@ fun CineInteractiveSurface(
         label = "interactiveBgColor"
     )
     val activeBorderWidthState = animateDpAsState(
-        targetValue = if (isFocused && enabled) 3.dp else borderWidth,
-        animationSpec = tween(durationMillis = 160),
+        targetValue = if (isFocused && enabled) 2.dp else borderWidth,
+        animationSpec = tween(durationMillis = 140),
         label = "interactiveBorderWidth"
     )
     val activeBorderColorState = animateColorAsState(
@@ -331,7 +281,7 @@ fun CineInteractiveSurface(
             .combinedClickable(
                 enabled = enabled,
                 interactionSource = interactionSource,
-                indication = ripple(color = glowColor.copy(alpha = 0.28f)),
+                indication = ripple(color = Color.White.copy(alpha = 0.20f)),
                 role = Role.Button,
                 onClick = onClick,
                 onLongClick = onLongClick
@@ -651,6 +601,7 @@ fun SectionHeaderTV(
                 color = CineTextPrimary,
                 fontSize = 19.sp,
                 fontWeight = FontWeight.Bold,
+                letterSpacing = (-0.4).sp,
                 maxLines = 1
             )
         }
@@ -764,7 +715,7 @@ fun MoviePosterCardTV(
     val progressFraction = progressItem?.progressFraction ?: 0.0
     val isCompleted = libraryEntry?.isWatched == true || progressFraction >= 0.92
     var isFocused by remember { mutableStateOf(false) }
-    val cardShape = RoundedCornerShape(14.dp)
+    val cardShape = RoundedCornerShape(8.dp)
     val captionColor = if (isFocused) Color.White else CineTextPrimary
 
     val isMobile = LocalAppLayoutMode.current == AppLayoutMode.MOBILE
@@ -848,8 +799,8 @@ fun MoviePosterCardTV(
             borderColor = CineBorder,
             glowColor = accentColor,
             focusedScale = 1.05f,
-            focusedElevation = 18.dp,
-            cornerRadius = 14.dp,
+            focusedElevation = 0.dp,
+            cornerRadius = 8.dp,
             onFocusStateChange = { focused ->
                 isFocused = focused
                 if (focused) onFocused?.invoke()
@@ -939,7 +890,7 @@ fun MoviePosterCardTV(
                                 .fillMaxHeight()
                                 .fillMaxWidth(progressFraction.toFloat())
                                 .clip(RoundedCornerShape(50))
-                                .background(accentColor)
+                                .background(CineAccentRed)
                         )
                     }
                 }
@@ -979,7 +930,7 @@ fun ContinueWatchingCardTV(
 ) {
     val context = LocalContext.current
     var isFocused by remember { mutableStateOf(false) }
-    val cardShape = RoundedCornerShape(14.dp)
+    val cardShape = RoundedCornerShape(8.dp)
 
     val isMobile = LocalAppLayoutMode.current == AppLayoutMode.MOBILE
     val resolvedWidth = if (isMobile) 260.dp else 340.dp
@@ -1031,8 +982,8 @@ fun ContinueWatchingCardTV(
             borderColor = CineBorder,
             glowColor = accentColor,
             focusedScale = 1.05f,
-            focusedElevation = 20.dp,
-            cornerRadius = 14.dp,
+            focusedElevation = 0.dp,
+            cornerRadius = 8.dp,
             onFocusStateChange = { focused ->
                 isFocused = focused
                 if (focused) onFocused?.invoke()
@@ -1104,53 +1055,18 @@ fun ContinueWatchingCardTV(
                     }
                 }
 
-                Row(
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .fillMaxWidth()
-                        .padding(horizontal = 10.dp, vertical = 10.dp)
-                ) {
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .size(28.dp)
-                            .clip(CircleShape)
-                            .background(if (isFocused) Color.White else accentColor)
-                    ) {
-                        Icon(
-                            Icons.Default.PlayArrow,
-                            contentDescription = null,
-                            tint = CineObsidian,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
-
-                    Text(
-                        text = item.formattedRemaining,
-                        color = Color.White,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(50))
-                            .background(CineObsidian.copy(alpha = 0.82f))
-                            .padding(horizontal = 8.dp, vertical = 3.dp)
-                    )
-                }
-
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
-                        .height(4.dp)
+                        .height(3.dp)
                         .background(Color.White.copy(alpha = 0.24f))
                 ) {
                     Box(
                         modifier = Modifier
                             .fillMaxHeight()
                             .fillMaxWidth(item.progressFraction.toFloat().coerceIn(0.02f, 1f))
-                            .background(if (isFocused) Color.White else accentColor)
+                            .background(CineAccentRed)
                     )
                 }
             }

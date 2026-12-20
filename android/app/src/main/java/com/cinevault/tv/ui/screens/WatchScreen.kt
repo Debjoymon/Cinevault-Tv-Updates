@@ -646,15 +646,15 @@ fun WatchScreen(
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             var streamFocused by remember { mutableStateOf(false) }
-                            val streamShape = RoundedCornerShape(14.dp)
+                            val streamShape = RoundedCornerShape(8.dp)
                             val streamBorderColor by animateColorAsState(
-                                targetValue = if (streamFocused) CineGold else CineGold.copy(alpha = 0.28f),
-                                animationSpec = tween(durationMillis = 180),
+                                targetValue = if (streamFocused) Color.White else CineBorder,
+                                animationSpec = tween(durationMillis = 160),
                                 label = "streamBorderColor"
                             )
                             val streamBorderWidth by animateDpAsState(
-                                targetValue = if (streamFocused) 2.5.dp else 1.dp,
-                                animationSpec = tween(durationMillis = 180),
+                                targetValue = if (streamFocused) 2.dp else 1.dp,
+                                animationSpec = tween(durationMillis = 160),
                                 label = "streamBorderWidth"
                             )
 
@@ -682,10 +682,10 @@ fun WatchScreen(
                                 focusedContainerColor = CineSurface,
                                 borderWidth = streamBorderWidth,
                                 borderColor = streamBorderColor,
-                                glowColor = CineGold,
+                                glowColor = Color.White,
                                 focusedScale = 1.025f,
-                                focusedElevation = 16.dp,
-                                cornerRadius = 14.dp,
+                                focusedElevation = 0.dp,
+                                cornerRadius = 8.dp,
                                 onFocusStateChange = { streamFocused = it },
                                 modifier = Modifier.weight(1f)
                             ) {
