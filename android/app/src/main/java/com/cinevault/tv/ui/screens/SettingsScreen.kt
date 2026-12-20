@@ -36,6 +36,7 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Extension
+import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.QrCode2
@@ -89,6 +90,9 @@ import com.cinevault.tv.network.AddonService
 import com.cinevault.tv.network.CompanionSetupServer
 import com.cinevault.tv.network.SetupAddonInfo
 import com.cinevault.tv.player.AudioDecoderMode
+import com.cinevault.tv.player.SOURCE_LANGUAGE_OPTIONS
+import com.cinevault.tv.player.SourceExcludeTag
+import com.cinevault.tv.player.SourceSortPriority
 import com.cinevault.tv.player.isFfmpegExtensionAvailable
 import com.cinevault.tv.ui.components.CineChip
 import com.cinevault.tv.ui.components.CineTVButton
@@ -117,6 +121,7 @@ fun SettingsScreen() {
     val store = app.libraryStore
     val layoutStore = app.layoutModeStore
     val audioStore = app.audioSettingsStore
+    val sourceFilterStore = app.sourceFilterStore
     val scope = rememberCoroutineScope()
     val focusManager = LocalFocusManager.current
     val clipboard = LocalClipboardManager.current
@@ -130,6 +135,7 @@ fun SettingsScreen() {
     val autoplayPreviews by layoutStore.autoplayPreviews.collectAsState()
     val audioDecoderMode by audioStore.decoderMode.collectAsState()
     val passthroughEnabled by audioStore.passthroughEnabled.collectAsState()
+    val sourceFilterConfig by sourceFilterStore.config.collectAsState()
     val ffmpegAvailable = remember { isFfmpegExtensionAvailable() }
     val savedApiKey by tmdb.userApiKey.collectAsState()
     val addons by store.addons.collectAsState()
@@ -473,6 +479,263 @@ fun SettingsScreen() {
                             checkedThumbColor = CineObsidian,
                             checkedTrackColor = CineGold
                         )
+                    )
+                }
+            }
+        }
+
+        // Source Filtering & Auto-Play Card
+        item {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(CineCard)
+                    .border(1.dp, CineBorder, RoundedCornerShape(16.dp))
+                    .padding(cardPad)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Default.FilterList, contentDescription = null, tint = CineGold)
+                        Text("Source Filtering", color = CineTextPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                    }
+                    if (sourceFilterConfig.excludedTags.isNotEmpty() ||
+                        sourceFilterConfig.preferredLanguages.isNotEmpty() ||
+                        sourceFilterConfig.sortPriority != SourceSortPriority.BIGGEST_SIZE ||
+                        sourceFilterConfig.autoPlayFirstSource
+                    ) {
+                        CineTVButton(
+                            text = "Reset",
+                            onClick = { sourceFilterStore.resetAll() }
+                        )
+                    }
+                }
+
+                Text(
+                    text = "Control which video sources appear first, exclude formats like DV/HDR/4K, prioritize audio languages, and optionally auto-play the top match.",
+                    color = CineTextSecondary,
+                    fontSize = 13.sp
+                )
+
+                var autoPlaySwitchFocused by remember { mutableStateOf(false) }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .tvFocusHighlight(
+                            isFocused = autoPlaySwitchFocused,
+                            shape = RoundedCornerShape(12.dp),
+                            glowColor = Color.White,
+                            focusedScale = 1.02f,
+                            focusedElevation = 0.dp,
+                            restingElevation = 0.dp,
+                            cornerRadius = 12.dp
+                        )
+                        .background(CineSurface, RoundedCornerShape(12.dp))
+                        .border(
+                            width = if (autoPlaySwitchFocused) 2.dp else 0.dp,
+                            color = if (autoPlaySwitchFocused) Color.White else Color.Transparent,
+                            shape = RoundedCornerShape(12.dp)
+                        )
+                        .onFocusChanged { autoPlaySwitchFocused = it.hasFocus }
+                        .clickable { sourceFilterStore.setAutoPlayFirstSource(!sourceFilterConfig.autoPlayFirstSource) }
+                        .defaultMinSize(minHeight = if (isMobile) 64.dp else 72.dp)
+                        .padding(horizontal = 16.dp, vertical = 14.dp)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .wrapContentHeight()
+                    ) {
+                        Text(
+                            text = "Auto-play first matching source",
+                            color = CineTextPrimary,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = if (sourceFilterConfig.autoPlayFirstSource) {
+                                "On — jumps straight into playback using the #1 filtered source (switch anytime from Sources inside the player)"
+                            } else {
+                                "Off — opens the source selection list before playback"
+                            },
+                            color = CineTextSecondary,
+                            fontSize = 14.sp
+                        )
+                    }
+                    Switch(
+                        checked = sourceFilterConfig.autoPlayFirstSource,
+                        onCheckedChange = { enabled -> sourceFilterStore.setAutoPlayFirstSource(enabled) },
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = CineObsidian,
+                            checkedTrackColor = CineGold
+                        )
+                    )
+                }
+
+                // Sort priority
+                Text(
+                    text = "Sort order",
+                    color = CineTextPrimary,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    SourceSortPriority.entries.forEach { priority ->
+                        CineChip(
+                            text = priority.label,
+                            isSelected = sourceFilterConfig.sortPriority == priority,
+                            onClick = { sourceFilterStore.setSortPriority(priority) }
+                        )
+                    }
+                }
+                Text(
+                    text = sourceFilterConfig.sortPriority.description,
+                    color = CineTextSecondary,
+                    fontSize = 12.sp
+                )
+
+                // Exclude formats & resolutions (multi-select)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "Exclude formats & quality (multi-select)",
+                        color = CineTextPrimary,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (sourceFilterConfig.excludedTags.isNotEmpty()) {
+                        Text(
+                            text = "Clear (${sourceFilterConfig.excludedTags.size})",
+                            color = CineGold,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .clickable { sourceFilterStore.clearExcludedTags() }
+                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+
+                val tagGroups = remember {
+                    listOf("HDR", "Resolution", "Codec").map { group ->
+                        group to SourceExcludeTag.entries.filter { it.group == group }
+                    }
+                }
+                tagGroups.forEach { (groupName, tags) ->
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = groupName.uppercase(),
+                            color = CineTextSecondary,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 0.6.sp
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            tags.forEach { tag ->
+                                val isExcluded = tag in sourceFilterConfig.excludedTags
+                                CineChip(
+                                    text = if (isExcluded) "✕ ${tag.label}" else tag.label,
+                                    isSelected = isExcluded,
+                                    onClick = { sourceFilterStore.toggleExcludedTag(tag) }
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Preferred audio language priority (ordered multi-select)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "Preferred audio language (tap in priority order)",
+                        color = CineTextPrimary,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (sourceFilterConfig.preferredLanguages.isNotEmpty()) {
+                        Text(
+                            text = "Clear",
+                            color = CineGold,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .clickable { sourceFilterStore.clearPreferredLanguages() }
+                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    CineChip(
+                        text = "Any",
+                        isSelected = sourceFilterConfig.preferredLanguages.isEmpty(),
+                        onClick = { sourceFilterStore.clearPreferredLanguages() }
+                    )
+                    SOURCE_LANGUAGE_OPTIONS.forEach { lang ->
+                        val rankIdx = sourceFilterConfig.preferredLanguages.indexOf(lang)
+                        val isSelected = rankIdx >= 0
+                        CineChip(
+                            text = if (isSelected) "${rankIdx + 1}. $lang" else lang,
+                            isSelected = isSelected,
+                            onClick = { sourceFilterStore.togglePreferredLanguage(lang) }
+                        )
+                    }
+                }
+
+                // Live summary
+                val summaryLang = if (sourceFilterConfig.preferredLanguages.isEmpty()) {
+                    "Any language"
+                } else {
+                    sourceFilterConfig.preferredLanguages.joinToString(" → ") + " → Others"
+                }
+                val summaryExcl = if (sourceFilterConfig.excludedTags.isEmpty()) {
+                    "No exclusions"
+                } else {
+                    "Excluding ${sourceFilterConfig.excludedTags.joinToString(", ") { it.label }}"
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(CineSurface)
+                        .border(1.dp, CineBorder, RoundedCornerShape(10.dp))
+                        .padding(horizontal = 14.dp, vertical = 10.dp)
+                ) {
+                    Text(
+                        text = "$summaryLang · ${sourceFilterConfig.sortPriority.label} · $summaryExcl · Auto-play ${if (sourceFilterConfig.autoPlayFirstSource) "ON" else "OFF"}",
+                        color = CineTextSecondary,
+                        fontSize = 12.sp,
+                        lineHeight = 17.sp
                     )
                 }
             }

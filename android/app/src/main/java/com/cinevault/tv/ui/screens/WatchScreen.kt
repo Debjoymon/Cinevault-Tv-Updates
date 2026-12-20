@@ -66,6 +66,7 @@ import com.cinevault.tv.model.StreamItem
 import com.cinevault.tv.model.SubtitleTrackItem
 import com.cinevault.tv.model.WatchTarget
 import com.cinevault.tv.network.AddonService
+import com.cinevault.tv.player.SourceFilterEngine
 import com.cinevault.tv.ui.components.CineChip
 import com.cinevault.tv.ui.components.CineInteractiveSurface
 import com.cinevault.tv.ui.components.CineSeasonDropdown
@@ -96,10 +97,12 @@ fun WatchScreen(
     val tmdb = app.tmdbService
     val store = app.libraryStore
     val downloadManager = app.downloadManager
+    val sourceFilterStore = app.sourceFilterStore
     val scope = rememberCoroutineScope()
 
     val addons by store.addons.collectAsState()
     val downloads by downloadManager.downloads.collectAsState()
+    val sourceFilterConfig by sourceFilterStore.config.collectAsState()
 
     var imdbId by remember(target.id) { mutableStateOf(target.imdbId) }
     var selectedSeason by remember(target.id) {
@@ -118,12 +121,21 @@ fun WatchScreen(
 
     var selectedResolution by remember { mutableStateOf("All") }
     var selectedLanguage by remember { mutableStateOf("All") }
+    var bypassSourceFilters by remember(target.id) { mutableStateOf(false) }
 
     var activeStream by remember { mutableStateOf<StreamItem?>(null) }
     var resumeSecondsForPlayer by remember { mutableStateOf<Double?>(null) }
     var showPlayer by remember { mutableStateOf(false) }
     var playbackError by remember { mutableStateOf<String?>(null) }
     var didAutoLaunchInitial by remember(target.id) { mutableStateOf(false) }
+    var isAutoSelectingFirstSource by remember(target.id) {
+        mutableStateOf(
+            sourceFilterConfig.autoPlayFirstSource &&
+                target.initialStreamURL.isNullOrBlank() &&
+                addons.any { it.enabled && it.manifest.resources.contains("stream") }
+        )
+    }
+    var autoLaunchedSession by remember(target.id) { mutableStateOf(false) }
     var palette by remember(target.id) { mutableStateOf<PosterGradientPalette?>(null) }
     var drawerSeason by remember(target.id) { mutableIntStateOf(target.season ?: 1) }
     var drawerEpisodes by remember(target.id) { mutableStateOf<List<EpisodeItem>>(emptyList()) }
@@ -131,17 +143,21 @@ fun WatchScreen(
     var switchingEpisodeLabel by remember(target.id) { mutableStateOf<String?>(null) }
     var drawerLoadJob by remember(target.id) { mutableStateOf<Job?>(null) }
 
-    fun resolutionRank(res: String?): Int = when (res) {
-        "4K" -> 0
-        "1080p" -> 1
-        "720p" -> 2
-        "480p" -> 3
-        else -> 4
+    val directPlayableRaw = remember(streams) {
+        streams.filter { it.isDirectInAppPlayable }
     }
-
-    val playableStreams = remember(streams) {
-        streams.filter { it.isDirectInAppPlayable }.sortedBy { resolutionRank(it.resolution) }
+    val sourceFilterResult = remember(directPlayableRaw, sourceFilterConfig, bypassSourceFilters) {
+        if (bypassSourceFilters) {
+            SourceFilterEngine.filterAndSort(
+                directPlayableRaw,
+                sourceFilterConfig.copy(excludedTags = emptySet())
+            )
+        } else {
+            SourceFilterEngine.filterAndSort(directPlayableRaw, sourceFilterConfig)
+        }
     }
+    val playableStreams = sourceFilterResult.matched
+    val excludedSourceCount = sourceFilterResult.excludedCount
     val availableResolutions = remember(playableStreams) {
         val present = playableStreams.mapNotNull { it.resolution }.toSet()
         listOf("4K", "1080p", "720p", "480p").filter { it in present }
@@ -200,7 +216,8 @@ fun WatchScreen(
         subtitles = res.subtitles
         addonErrors = res.errors
         isLoadingStreams = false
-        return res.streams.filter { it.isDirectInAppPlayable }.sortedBy { resolutionRank(it.resolution) }
+        val direct = res.streams.filter { it.isDirectInAppPlayable }
+        return SourceFilterEngine.filterAndSort(direct, sourceFilterConfig).matched
     }
 
     LaunchedEffect(target.id) {
@@ -223,6 +240,8 @@ fun WatchScreen(
 
         if (!didAutoLaunchInitial && !target.initialStreamURL.isNullOrBlank()) {
             didAutoLaunchInitial = true
+            autoLaunchedSession = true
+            isAutoSelectingFirstSource = false
             resumeSecondsForPlayer = target.resumeTimeSeconds
             activeStream = StreamItem(
                 title = target.title,
@@ -234,7 +253,38 @@ fun WatchScreen(
             showPlayer = true
         }
 
-        fetchAddonStreams(currentImdb)
+        val sortedMatches = fetchAddonStreams(currentImdb)
+
+        if (!didAutoLaunchInitial && sourceFilterConfig.autoPlayFirstSource && target.initialStreamURL.isNullOrBlank()) {
+            didAutoLaunchInitial = true
+            val firstBest = sortedMatches.firstOrNull()
+            if (firstBest?.url != null) {
+                val saved = store.savedProgress(
+                    tmdbId = target.tmdbId,
+                    mediaType = target.mediaType,
+                    season = if (target.mediaType == MediaType.TV) selectedSeason else null,
+                    episode = if (target.mediaType == MediaType.TV) selectedEpisode else null
+                )
+                autoLaunchedSession = true
+                resumeSecondsForPlayer = saved?.positionSeconds
+                activeStream = StreamItem(
+                    title = target.title,
+                    providerName = firstBest.addonName,
+                    url = firstBest.url,
+                    quality = firstBest.resolution ?: "Auto",
+                    isHLS = firstBest.isHLS
+                )
+                isAutoSelectingFirstSource = false
+                showPlayer = true
+            } else {
+                isAutoSelectingFirstSource = false
+                if (streams.any { it.isDirectInAppPlayable }) {
+                    playbackError = "All available sources were excluded by your Source Filtering settings. Tap \"Show All\" below to view them."
+                }
+            }
+        } else {
+            isAutoSelectingFirstSource = false
+        }
     }
 
     if (showPlayer && activeStream != null) {
@@ -373,11 +423,73 @@ fun WatchScreen(
             onCloseWithError = { err ->
                 if (!err.isNullOrBlank()) {
                     playbackError = err
+                    autoLaunchedSession = false
+                    switchingEpisodeLabel = null
+                    showPlayer = false
+                } else if (autoLaunchedSession) {
+                    switchingEpisodeLabel = null
+                    showPlayer = false
+                    onBack()
+                } else {
+                    switchingEpisodeLabel = null
+                    showPlayer = false
                 }
-                switchingEpisodeLabel = null
-                showPlayer = false
+            },
+            availableSources = playableStreams,
+            isLoadingSources = isLoadingStreams,
+            onSelectSource = { selected, currentPosSec ->
+                val newUrl = selected.url ?: return@ExoPlayerScreen
+                if (newUrl != stream.url) {
+                    playbackError = null
+                    resumeSecondsForPlayer = currentPosSec.takeIf { it > 0.0 } ?: resumeSecondsForPlayer
+                    activeStream = StreamItem(
+                        title = target.title,
+                        providerName = selected.addonName,
+                        url = newUrl,
+                        quality = selected.resolution ?: "Auto",
+                        isHLS = selected.isHLS
+                    )
+                    showPlayer = true
+                }
             }
         )
+        return
+    }
+
+    if (isAutoSelectingFirstSource) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .fillMaxSize()
+                .background(CineObsidian)
+        ) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                CircularProgressIndicator(color = Color.White, strokeWidth = 3.dp, modifier = Modifier.size(40.dp))
+                Text(
+                    text = "Finding best source…",
+                    color = CineTextPrimary,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    text = target.title,
+                    color = CineTextSecondary,
+                    fontSize = 13.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                CineTVButton(
+                    text = "Show Sources",
+                    onClick = {
+                        didAutoLaunchInitial = true
+                        isAutoSelectingFirstSource = false
+                    }
+                )
+            }
+        }
         return
     }
 
@@ -586,7 +698,7 @@ fun WatchScreen(
                 playableStreams.isEmpty() -> {
                     item(key = "no_streams") {
                         Column(
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(14.dp))
@@ -594,14 +706,64 @@ fun WatchScreen(
                                 .border(1.dp, CineBorder, RoundedCornerShape(14.dp))
                                 .padding(20.dp)
                         ) {
-                            Text("No direct streams returned for this title", color = CineTextPrimary, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-                            addonErrors.firstOrNull()?.let {
-                                Text(it, color = CineTextSecondary, fontSize = 13.sp)
+                            if (directPlayableRaw.isNotEmpty() && !bypassSourceFilters) {
+                                Text(
+                                    text = "All ${directPlayableRaw.size} source(s) hidden by your Settings filter",
+                                    color = CineTextPrimary,
+                                    fontSize = 16.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = "Excluded: ${sourceFilterConfig.excludedTags.joinToString(", ") { it.label }}",
+                                    color = CineTextSecondary,
+                                    fontSize = 13.sp
+                                )
+                                CineTVButton(
+                                    text = "Show All Sources",
+                                    isPrimary = true,
+                                    onClick = { bypassSourceFilters = true }
+                                )
+                            } else {
+                                Text("No direct streams returned for this title", color = CineTextPrimary, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                                addonErrors.firstOrNull()?.let {
+                                    Text(it, color = CineTextSecondary, fontSize = 13.sp)
+                                }
                             }
                         }
                     }
                 }
                 else -> {
+                    if (excludedSourceCount > 0 || bypassSourceFilters) {
+                        item(key = "filter_status_banner") {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(CineSurface)
+                                    .border(1.dp, CineBorder, RoundedCornerShape(12.dp))
+                                    .padding(horizontal = 14.dp, vertical = 10.dp)
+                            ) {
+                                Text(
+                                    text = if (bypassSourceFilters) {
+                                        "Showing all ${playableStreams.size} direct sources (Settings exclusions bypassed)"
+                                    } else {
+                                        "$excludedSourceCount source(s) hidden by Settings filter · ${sourceFilterConfig.sortPriority.label}"
+                                    },
+                                    color = CineTextSecondary,
+                                    fontSize = 13.sp,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Spacer(modifier = Modifier.width(10.dp))
+                                CineChip(
+                                    text = if (bypassSourceFilters) "Apply Filter" else "Show All",
+                                    isSelected = bypassSourceFilters,
+                                    onClick = { bypassSourceFilters = !bypassSourceFilters }
+                                )
+                            }
+                        }
+                    }
                     if (availableResolutions.isNotEmpty()) {
                         item(key = "res_filters", contentType = "filter_row") {
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

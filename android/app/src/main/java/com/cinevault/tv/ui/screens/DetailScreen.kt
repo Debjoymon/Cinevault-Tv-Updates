@@ -1775,21 +1775,39 @@ private fun MoreLikeThisCardTV(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val tmdb = CineVaultApplication.instance.tmdbService
-    var isFocused by remember { mutableStateOf(false) }
-    var runtimeLabel by remember(cardKey) {
+    val app = CineVaultApplication.instance
+    val tmdb = app.tmdbService
+    val store = app.libraryStore
+    val entryKey = remember(item.id, item.resolvedMediaType) {
+        "${item.resolvedMediaType.rawValue}:${item.id}"
+    }
+    val inWatchlist by remember(store, entryKey) {
+        store.entries.map { it[entryKey]?.isWatchlist == true }.distinctUntilChanged()
+    }.collectAsState(initial = store.entries.value[entryKey]?.isWatchlist == true)
+
+    var isCardFocused by remember { mutableStateOf(false) }
+    var isAddFocused by remember { mutableStateOf(false) }
+    var enrichment by remember(cardKey) {
+        mutableStateOf(tmdb.cachedQuickCardEnrichment(item.id, item.resolvedMediaType))
+    }
+    var runtimeFallback by remember(cardKey) {
         mutableStateOf(tmdb.cachedRuntimeOrSeasons(item.id, item.resolvedMediaType))
     }
 
     LaunchedEffect(item.id, item.resolvedMediaType) {
-        if (runtimeLabel == null) {
-            delay(220L)
-            runtimeLabel = tmdb.fetchRuntimeOrSeasons(item.id, item.resolvedMediaType)
+        if (enrichment == null) {
+            delay(180L)
+            val fetched = runCatching { tmdb.fetchQuickCardEnrichment(item.id, item.resolvedMediaType) }.getOrNull()
+            if (fetched != null) {
+                enrichment = fetched
+            } else if (runtimeFallback == null) {
+                runtimeFallback = tmdb.fetchRuntimeOrSeasons(item.id, item.resolvedMediaType)
+            }
         }
     }
 
     val cardShape = RoundedCornerShape(6.dp)
-    val artUrl = item.cardBackdropURL ?: item.cardPosterURL
+    val artUrl = item.cardBackdropURL ?: enrichment?.backdropUrl ?: item.cardPosterURL
     val imageRequest = remember(artUrl) {
         artUrl?.let { url ->
             ImageRequest.Builder(context)
@@ -1799,6 +1817,18 @@ private fun MoreLikeThisCardTV(
                 .diskCachePolicy(CachePolicy.ENABLED)
                 .size(520, 292)
                 .scale(Scale.FILL)
+                .build()
+        }
+    }
+    val logoUrl = enrichment?.logoUrl
+    val logoRequest = remember(logoUrl) {
+        logoUrl?.let { url ->
+            ImageRequest.Builder(context)
+                .data(url)
+                .crossfade(true)
+                .memoryCachePolicy(CachePolicy.ENABLED)
+                .diskCachePolicy(CachePolicy.ENABLED)
+                .size(400, 140)
                 .build()
         }
     }
@@ -1820,28 +1850,53 @@ private fun MoreLikeThisCardTV(
         Modifier
     }
 
-    CineInteractiveSurface(
-        onClick = onClick,
-        shape = cardShape,
-        containerColor = CineCard,
-        focusedContainerColor = CineSurface,
-        borderWidth = 0.dp,
-        borderColor = Color.Transparent,
-        glowColor = CineGold,
-        focusedScale = 1.05f,
-        focusedElevation = 16.dp,
-        restingElevation = 0.dp,
-        cornerRadius = 6.dp,
-        onFocusStateChange = { isFocused = it },
+    val cardSurfaceColor = Color(0xFF2F2F2F)
+    val matchGreen = Color(0xFF46D369)
+    val synopsisText = item.overview?.takeIf { it.isNotBlank() } ?: enrichment?.overview.orEmpty()
+    val topRightText = enrichment?.runtimeOrSeasons ?: runtimeFallback ?: item.year.takeIf { it.isNotEmpty() }
+    val matchPercent = item.voteAverage?.takeIf { it > 0.0 }?.let { (it * 10.0).toInt().coerceIn(50, 99) }
+    val certBadge = enrichment?.certification?.takeIf { it.isNotBlank() } ?: "HD"
+
+    val borderColor by animateColorAsState(
+        targetValue = if (isCardFocused || isAddFocused) Color.White else Color.White.copy(alpha = 0.06f),
+        animationSpec = tween(durationMillis = 150),
+        label = "mltBorderColor"
+    )
+    val borderWidth by animateDpAsState(
+        targetValue = if (isCardFocused || isAddFocused) 2.dp else 0.75.dp,
+        animationSpec = tween(durationMillis = 150),
+        label = "mltBorderWidth"
+    )
+
+    Column(
         modifier = modifier
+            .fillMaxWidth()
+            .zIndex(if (isCardFocused || isAddFocused) 6f else 0f)
+            .clip(cardShape)
+            .background(cardSurfaceColor)
+            .border(borderWidth, borderColor, cardShape)
     ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .aspectRatio(16f / 9f)
-                    .then(sharedArtModifier)
-            ) {
+        // 16:9 Artwork with subtle red ribbon, top-right season/runtime, and title logo overlay
+        CineInteractiveSurface(
+            onClick = onClick,
+            shape = RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp),
+            containerColor = CineCard,
+            focusedContainerColor = CineCard,
+            borderWidth = 0.dp,
+            borderColor = Color.Transparent,
+            glowColor = Color.White,
+            focusedScale = 1.0f,
+            focusedElevation = 0.dp,
+            restingElevation = 0.dp,
+            cornerRadius = 0.dp,
+            pulseGlow = false,
+            onFocusStateChange = { isCardFocused = it },
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(16f / 9f)
+                .then(sharedArtModifier)
+        ) {
+            Box(modifier = Modifier.fillMaxSize()) {
                 if (imageRequest != null) {
                     val painter = rememberAsyncImagePainter(model = imageRequest)
                     if (painter.state is AsyncImagePainter.State.Error) {
@@ -1859,23 +1914,33 @@ private fun MoreLikeThisCardTV(
                     PosterFallbackBox(title = item.displayTitle)
                 }
 
-                // Subtle top & bottom scrim so top-right runtime text reads clearly
+                // Top and bottom scrims so duration text & title logo stay legible
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .background(
                             Brush.verticalGradient(
                                 colorStops = arrayOf(
-                                    0.0f to Color.Black.copy(alpha = 0.52f),
-                                    0.38f to Color.Transparent,
-                                    0.72f to Color.Transparent,
-                                    1.0f to CineCard.copy(alpha = 0.55f)
+                                    0.0f to Color.Black.copy(alpha = 0.56f),
+                                    0.32f to Color.Transparent,
+                                    0.58f to Color.Transparent,
+                                    1.0f to Color.Black.copy(alpha = 0.80f)
                                 )
                             )
                         )
                 )
 
-                val topRightText = runtimeLabel ?: item.year.takeIf { it.isNotEmpty() }
+                // Minimal red brand ribbon mark in top-left corner
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(start = 10.dp, top = 8.dp)
+                        .width(4.dp)
+                        .height(16.dp)
+                        .clip(RoundedCornerShape(1.dp))
+                        .background(CineAccentRed)
+                )
+
                 if (topRightText != null) {
                     Text(
                         text = topRightText,
@@ -1885,53 +1950,131 @@ private fun MoreLikeThisCardTV(
                         maxLines = 1,
                         modifier = Modifier
                             .align(Alignment.TopEnd)
-                            .padding(horizontal = 8.dp, vertical = 6.dp)
+                            .padding(horizontal = 10.dp, vertical = 8.dp)
                     )
                 }
-            }
 
-            Column(
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 10.dp, vertical = 9.dp)
+                // Title logo overlay (or clean bold fallback title)
+                Box(
+                    contentAlignment = Alignment.BottomCenter,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 10.dp)
+                ) {
+                    val logoPainter = logoRequest?.let { rememberAsyncImagePainter(model = it) }
+                    if (logoPainter != null && logoPainter.state is AsyncImagePainter.State.Success) {
+                        Image(
+                            painter = logoPainter,
+                            contentDescription = item.displayTitle,
+                            contentScale = ContentScale.Fit,
+                            alignment = Alignment.BottomCenter,
+                            modifier = Modifier
+                                .fillMaxWidth(0.76f)
+                                .heightIn(max = 46.dp)
+                        )
+                    } else {
+                        Text(
+                            text = item.displayTitle,
+                            color = Color.White,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            lineHeight = 16.sp,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        }
+
+        // Metadata + Add-to-List (+) + 4-line Synopsis (uniform card height across row)
+        Column(
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onClick)
+                .padding(horizontal = 12.dp, vertical = 12.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth()
             ) {
-                Text(
-                    text = item.displayTitle,
-                    color = if (isFocused) Color.White else CineTextPrimary,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    minLines = 1,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                val showYear = runtimeLabel != null && item.year.isNotEmpty()
-                val rating = item.voteAverage?.takeIf { it > 0.0 }
-                if (showYear || rating != null) {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(5.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 8.dp)
+                ) {
+                    Text(
+                        text = if (matchPercent != null) "$matchPercent% Match" else "Recommended",
+                        color = matchGreen,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1
+                    )
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(7.dp)
                     ) {
-                        if (showYear) {
+                        Text(
+                            text = certBadge,
+                            color = Color(0xFFE5E5E5),
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            modifier = Modifier
+                                .border(1.dp, Color.White.copy(alpha = 0.42f), RoundedCornerShape(2.dp))
+                                .padding(horizontal = 5.dp, vertical = 1.dp)
+                        )
+                        if (item.year.isNotEmpty()) {
                             Text(
                                 text = item.year,
-                                color = CineTextSecondary,
-                                fontSize = 11.sp,
-                                maxLines = 1
-                            )
-                        }
-                        if (rating != null) {
-                            Text(
-                                text = "★ ${item.formattedRating}",
-                                color = CineGold.copy(alpha = 0.9f),
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Medium,
+                                color = Color(0xFFE5E5E5),
+                                fontSize = 12.sp,
                                 maxLines = 1
                             )
                         }
                     }
                 }
+
+                CineInteractiveSurface(
+                    onClick = { store.toggleWatchlist(item) },
+                    shape = CircleShape,
+                    containerColor = if (inWatchlist) Color.White.copy(alpha = 0.16f) else Color.Transparent,
+                    focusedContainerColor = Color.White.copy(alpha = 0.24f),
+                    borderWidth = if (isAddFocused) 2.dp else 1.5.dp,
+                    borderColor = if (isAddFocused || inWatchlist) Color.White else Color.White.copy(alpha = 0.55f),
+                    glowColor = Color.White,
+                    focusedScale = 1.08f,
+                    focusedElevation = 0.dp,
+                    restingElevation = 0.dp,
+                    isCircle = true,
+                    pulseGlow = false,
+                    onFocusStateChange = { isAddFocused = it },
+                    modifier = Modifier.size(34.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                        Icon(
+                            imageVector = if (inWatchlist) Icons.Default.Check else Icons.Default.Add,
+                            contentDescription = if (inWatchlist) "Remove from My List" else "Add to My List",
+                            tint = Color.White,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
             }
+
+            Text(
+                text = synopsisText,
+                color = Color(0xFFD2D2D2),
+                fontSize = 12.sp,
+                lineHeight = 16.5.sp,
+                minLines = 4,
+                maxLines = 4,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }

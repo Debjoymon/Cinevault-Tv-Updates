@@ -1,8 +1,10 @@
 package com.cinevault.tv.ui.player
 
 import android.app.Activity
+import android.content.Context
 import android.content.pm.ActivityInfo
 import android.graphics.Color as AndroidColor
+import android.provider.Settings
 import android.view.KeyEvent as AndroidKeyEvent
 import android.view.ViewGroup
 import android.view.WindowManager
@@ -21,6 +23,7 @@ import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -50,16 +53,17 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AspectRatio
 import androidx.compose.material.icons.filled.Audiotrack
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ClosedCaption
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.FastForward
 import androidx.compose.material.icons.filled.FastRewind
 import androidx.compose.material.icons.filled.Forward10
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
@@ -70,6 +74,7 @@ import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material.icons.filled.WbSunny
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -92,6 +97,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
@@ -104,6 +110,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
@@ -124,6 +131,7 @@ import coil.request.ImageRequest
 import coil.size.Scale
 import com.cinevault.tv.CineVaultApplication
 import com.cinevault.tv.model.EpisodeItem
+import com.cinevault.tv.model.ParsedStream
 import com.cinevault.tv.model.SubtitleTrackItem
 import com.cinevault.tv.player.AudioDecoderMode
 import com.cinevault.tv.player.AudioPlaybackError
@@ -171,7 +179,10 @@ fun ExoPlayerScreen(
     isLoadingDrawerEpisodes: Boolean = false,
     switchingEpisodeLabel: String? = null,
     onSelectDrawerSeason: ((Int) -> Unit)? = null,
-    onSelectEpisode: ((EpisodeItem) -> Unit)? = null
+    onSelectEpisode: ((EpisodeItem) -> Unit)? = null,
+    availableSources: List<ParsedStream> = emptyList(),
+    isLoadingSources: Boolean = false,
+    onSelectSource: ((ParsedStream, Double) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val downloadManager = remember { CineVaultApplication.instance.downloadManager }
@@ -211,7 +222,12 @@ fun ExoPlayerScreen(
     var showTrackPicker by remember { mutableStateOf(false) }
     var trackPickerInitialTab by remember { mutableIntStateOf(0) }
     var showEpisodePicker by remember { mutableStateOf(false) }
+    var showSourcePicker by remember { mutableStateOf(false) }
     val canOpenEpisodePicker = isSeries && onSelectEpisode != null && (seasonNumbers.isNotEmpty() || drawerEpisodes.isNotEmpty())
+    val canOpenSourcePicker = onSelectSource != null && (availableSources.isNotEmpty() || isLoadingSources)
+
+    var brightness by remember { mutableFloatStateOf(readInitialWindowBrightness(context)) }
+    var didAdjustBrightness by remember { mutableStateOf(false) }
 
     fun reloadWithAudioSettings(newMode: AudioDecoderMode, newPassthrough: Boolean) {
         if (newMode == engine.audioDecoderMode && newPassthrough == engine.audioPassthroughEnabled) {
@@ -235,6 +251,7 @@ fun ExoPlayerScreen(
     val upNextPlayFocusRequester = remember { FocusRequester() }
     val audioSubsFocusRequester = remember { FocusRequester() }
     val episodesFocusRequester = remember { FocusRequester() }
+    val sourcesFocusRequester = remember { FocusRequester() }
 
     LaunchedEffect(isMobile, isLandscapeLocked) {
         if (isMobile) {
@@ -244,6 +261,14 @@ fun ExoPlayerScreen(
                 ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
             }
         }
+    }
+
+    LaunchedEffect(brightness, didAdjustBrightness) {
+        if (!didAdjustBrightness) return@LaunchedEffect
+        val window = (context as? Activity)?.window ?: return@LaunchedEffect
+        val attrs = window.attributes
+        attrs.screenBrightness = brightness.coerceIn(0.05f, 1f)
+        window.attributes = attrs
     }
 
     // Keep screen awake & hide system bars during playback
@@ -257,6 +282,11 @@ fun ExoPlayerScreen(
 
         onDispose {
             window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            window?.let { w ->
+                val attrs = w.attributes
+                attrs.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+                w.attributes = attrs
+            }
             controller?.show(WindowInsetsCompat.Type.systemBars())
             if (isMobile) {
                 activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
@@ -296,8 +326,8 @@ fun ExoPlayerScreen(
         }
     }
 
-    LaunchedEffect(showControls, showTrackPicker, showEpisodePicker, audioPlaybackError != null) {
-        if (audioPlaybackError != null || showTrackPicker || showEpisodePicker) return@LaunchedEffect
+    LaunchedEffect(showControls, showTrackPicker, showEpisodePicker, showSourcePicker, audioPlaybackError != null) {
+        if (audioPlaybackError != null || showTrackPicker || showEpisodePicker || showSourcePicker) return@LaunchedEffect
         if (showControls) {
             runCatching { playPauseFocusRequester.requestFocus() }
         } else {
@@ -305,14 +335,19 @@ fun ExoPlayerScreen(
         }
     }
 
-    LaunchedEffect(nextEpCountdown != null, nextEpCancelled, showControls, showTrackPicker, showEpisodePicker, audioPlaybackError != null) {
-        if (nextEpCountdown != null && nextEpisodeLabel != null && !nextEpCancelled && !showControls && !showTrackPicker && !showEpisodePicker && audioPlaybackError == null) {
+    LaunchedEffect(nextEpCountdown != null, nextEpCancelled, showControls, showTrackPicker, showEpisodePicker, showSourcePicker, audioPlaybackError != null) {
+        if (nextEpCountdown != null && nextEpisodeLabel != null && !nextEpCancelled && !showControls && !showTrackPicker && !showEpisodePicker && !showSourcePicker && audioPlaybackError == null) {
             runCatching { upNextPlayFocusRequester.requestFocus() }
         }
     }
 
     BackHandler {
         when {
+            showSourcePicker -> {
+                showSourcePicker = false
+                engine.showControlsTemporarily()
+                runCatching { sourcesFocusRequester.requestFocus() }
+            }
             showEpisodePicker -> {
                 showEpisodePicker = false
                 engine.showControlsTemporarily()
@@ -338,6 +373,16 @@ fun ExoPlayerScreen(
             .onPreviewKeyEvent { event ->
                 if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                 val keyCode = event.nativeKeyEvent.keyCode
+
+                if (showSourcePicker) {
+                    if (keyCode == AndroidKeyEvent.KEYCODE_BACK) {
+                        showSourcePicker = false
+                        engine.showControlsTemporarily()
+                        runCatching { sourcesFocusRequester.requestFocus() }
+                        return@onPreviewKeyEvent true
+                    }
+                    return@onPreviewKeyEvent false
+                }
 
                 if (showEpisodePicker) {
                     if (keyCode == AndroidKeyEvent.KEYCODE_BACK) {
@@ -614,9 +659,9 @@ fun ExoPlayerScreen(
             }
         }
 
-        // Player Controls Overlay (Responsive for TV, Mobile Touch, and Mouse)
+        // Netflix-style Player Controls Overlay (Responsive for TV, Mobile Touch, and Mouse)
         AnimatedVisibility(
-            visible = showControls && !showTrackPicker && !showEpisodePicker && audioPlaybackError == null,
+            visible = showControls && !showTrackPicker && !showEpisodePicker && !showSourcePicker && audioPlaybackError == null,
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier.fillMaxSize()
@@ -663,230 +708,146 @@ fun ExoPlayerScreen(
             ) {
                 val isTV = !isMobile
                 val isCompact = maxWidth < 640.dp
-                val hPad = if (isTV) 48.dp else 16.dp
-                val vPad = if (isTV) 27.dp else 16.dp
+                val hPad = if (isTV) 48.dp else 20.dp
+                val vPad = if (isTV) 26.dp else 14.dp
+                val netflixHeader = remember(title, subtitle, isSeries, currentSeason, currentEpisode) {
+                    formatNetflixHeaderTitle(title, subtitle, isSeries, currentSeason, currentEpisode)
+                }
 
-                // Top & bottom scrim gradients
+                // Subtle full-frame dim + top/bottom scrim gradients like Netflix
                 Box(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .height(130.dp)
-                        .align(Alignment.TopCenter)
+                        .fillMaxSize()
                         .background(
                             Brush.verticalGradient(
-                                listOf(Color.Black.copy(alpha = 0.82f), Color.Transparent)
-                            )
-                        )
-                )
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .fillMaxHeight(0.36f)
-                        .align(Alignment.BottomCenter)
-                        .background(
-                            Brush.verticalGradient(
-                                listOf(
-                                    Color.Transparent,
-                                    Color.Black.copy(alpha = 0.60f),
-                                    Color.Black.copy(alpha = 0.94f)
+                                colorStops = arrayOf(
+                                    0.0f to Color.Black.copy(alpha = 0.72f),
+                                    0.22f to Color.Black.copy(alpha = 0.28f),
+                                    0.55f to Color.Black.copy(alpha = 0.30f),
+                                    1.0f to Color.Black.copy(alpha = 0.88f)
                                 )
                             )
                         )
                 )
 
-                // Top Header Bar
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
+                // Top Header Bar: utility icon(s) left, centered title, Close X right
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .align(Alignment.TopCenter)
                         .then(if (isMobile) Modifier.statusBarsPadding().displayCutoutPadding() else Modifier)
                         .padding(horizontal = hPad, vertical = vPad)
                 ) {
-                    CineTVIconButton(
-                        icon = Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = "Back",
-                        size = if (isCompact) 40.dp else 46.dp,
-                        onClick = { onCloseWithError(null) }
-                    )
-
-                    Spacer(modifier = Modifier.width(if (isCompact) 12.dp else 18.dp))
-
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = title,
-                            color = CineTextPrimary,
-                            fontSize = if (isCompact) 16.sp else 20.sp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        if (!subtitle.isNullOrBlank()) {
-                            Text(
-                                text = subtitle,
-                                color = CineGold,
-                                fontSize = if (isCompact) 12.sp else 14.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-
-                    if (!isCompact) {
-                        CineTVButton(
-                            text = formatPlaybackSpeed(playbackSpeed),
-                            icon = Icons.Default.Speed,
-                            isPrimary = kotlin.math.abs(playbackSpeed - 1.0f) >= 0.05f,
-                            onClick = { engine.cyclePlaybackSpeed() }
-                        )
-
-                        Spacer(modifier = Modifier.width(12.dp))
-
-                        CineTVButton(
-                            text = if (isZoomedFill) "Zoom: Fill" else "Zoom: Fit",
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.align(Alignment.CenterStart)
+                    ) {
+                        NetflixTransportIconButton(
                             icon = Icons.Default.AspectRatio,
-                            isPrimary = isZoomedFill,
+                            contentDescription = if (isZoomedFill) "Zoom: Fill" else "Zoom: Fit",
+                            size = if (isCompact) 38.dp else 44.dp,
+                            iconSize = if (isCompact) 22.dp else 24.dp,
+                            tint = if (isZoomedFill) CineAccentRed else Color.White,
                             onClick = { engine.toggleZoomFill() }
                         )
-
                         if (isMobile) {
-                            Spacer(modifier = Modifier.width(12.dp))
-                            CineTVIconButton(
+                            NetflixTransportIconButton(
                                 icon = Icons.Default.ScreenRotation,
                                 contentDescription = "Rotate Screen",
-                                isActive = isLandscapeLocked,
+                                size = if (isCompact) 38.dp else 44.dp,
+                                iconSize = if (isCompact) 20.dp else 22.dp,
+                                tint = if (isLandscapeLocked) CineAccentRed else Color.White,
                                 onClick = {
                                     isLandscapeLocked = !isLandscapeLocked
                                     engine.showStatusBanner(if (isLandscapeLocked) "Landscape Locked" else "Auto Rotation")
                                 }
                             )
                         }
-
-                        if (canOpenEpisodePicker) {
-                            Spacer(modifier = Modifier.width(12.dp))
-                            CineTVButton(
-                                text = "Episodes",
-                                icon = Icons.Default.VideoLibrary,
-                                isPrimary = false,
-                                onClick = {
-                                    onSelectDrawerSeason?.invoke(currentSeason)
-                                    showEpisodePicker = true
-                                },
-                                modifier = Modifier.focusRequester(episodesFocusRequester)
-                            )
-                        }
-
-                        Spacer(modifier = Modifier.width(12.dp))
-
-                        CineTVButton(
-                            text = "Audio & Subs",
-                            icon = Icons.Default.ClosedCaption,
-                            isPrimary = hasSelectedSubtitle,
-                            onClick = {
-                                trackPickerInitialTab = 0
-                                showTrackPicker = true
-                            },
-                            modifier = Modifier.focusRequester(audioSubsFocusRequester)
-                        )
-                    } else if (isMobile) {
-                        CineTVIconButton(
-                            icon = Icons.Default.ScreenRotation,
-                            contentDescription = "Rotate Screen",
-                            size = 40.dp,
-                            isActive = isLandscapeLocked,
-                            onClick = {
-                                isLandscapeLocked = !isLandscapeLocked
-                                engine.showStatusBanner(if (isLandscapeLocked) "Landscape Locked" else "Auto Rotation")
-                            }
-                        )
                     }
+
+                    Text(
+                        text = netflixHeader,
+                        color = Color.White,
+                        fontSize = if (isCompact) 14.sp else 16.sp,
+                        fontWeight = FontWeight.Medium,
+                        textAlign = TextAlign.Center,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .padding(horizontal = if (isMobile) 92.dp else 112.dp)
+                            .widthIn(max = 520.dp)
+                    )
+
+                    NetflixTransportIconButton(
+                        icon = Icons.Default.Close,
+                        contentDescription = "Close Player",
+                        size = if (isCompact) 40.dp else 46.dp,
+                        iconSize = if (isCompact) 26.dp else 28.dp,
+                        onClick = { onCloseWithError(null) },
+                        modifier = Modifier.align(Alignment.CenterEnd)
+                    )
                 }
 
-                // Center Transport Buttons
+                // Vertical Brightness Slider on left edge (mobile/touch only, matching Netflix)
+                if (isMobile) {
+                    NetflixBrightnessSlider(
+                        brightness = brightness,
+                        sliderHeight = if (isCompact) 118.dp else 148.dp,
+                        onBrightnessChange = { next ->
+                            didAdjustBrightness = true
+                            brightness = next
+                            engine.resetAutoHideTimerIfNeeded()
+                        },
+                        modifier = Modifier
+                            .align(Alignment.CenterStart)
+                            .displayCutoutPadding()
+                            .padding(start = hPad)
+                    )
+                }
+
+                // Center Transport Buttons: -10s | Play/Pause | +10s (open white Netflix glyphs)
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(if (isCompact) 24.dp else 36.dp),
+                    horizontalArrangement = Arrangement.spacedBy(if (isCompact) 40.dp else 88.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.align(Alignment.Center)
                 ) {
-                    CineTVIconButton(
+                    NetflixTransportIconButton(
                         icon = Icons.Default.Replay10,
                         contentDescription = "Rewind 10 seconds",
-                        size = if (isCompact) 50.dp else 58.dp,
+                        size = if (isCompact) 54.dp else 64.dp,
+                        iconSize = if (isCompact) 40.dp else 46.dp,
                         onClick = { engine.skipBy(-10.0, showFlash = true) }
                     )
 
                     PlayPauseHeroButton(
                         isPlaying = isPlaying,
                         isBuffering = isBuffering,
-                        buttonSize = if (isCompact) 66.dp else 78.dp,
+                        buttonSize = if (isCompact) 72.dp else 88.dp,
                         focusRequester = playPauseFocusRequester,
                         onClick = { engine.togglePlayPause() }
                     )
 
-                    CineTVIconButton(
+                    NetflixTransportIconButton(
                         icon = Icons.Default.Forward10,
                         contentDescription = "Forward 10 seconds",
-                        size = if (isCompact) 50.dp else 58.dp,
+                        size = if (isCompact) 54.dp else 64.dp,
+                        iconSize = if (isCompact) 40.dp else 46.dp,
                         onClick = { engine.skipBy(10.0, showFlash = true) }
                     )
                 }
 
-                // Bottom Action Strip (portrait compact) + Touch/D-Pad Seek Bar
+                // Bottom Red Scrubber + Remaining Time + Centered Netflix Action Strip (no Lock)
                 Column(
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(if (isCompact) 8.dp else 12.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier
                         .fillMaxWidth()
                         .align(Alignment.BottomCenter)
                         .then(if (isMobile) Modifier.navigationBarsPadding().displayCutoutPadding() else Modifier)
                         .padding(horizontal = hPad, vertical = vPad)
                 ) {
-                    if (isCompact) {
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            item {
-                                CineTVButton(
-                                    text = formatPlaybackSpeed(playbackSpeed),
-                                    icon = Icons.Default.Speed,
-                                    isPrimary = kotlin.math.abs(playbackSpeed - 1.0f) >= 0.05f,
-                                    onClick = { engine.cyclePlaybackSpeed() }
-                                )
-                            }
-                            item {
-                                CineTVButton(
-                                    text = if (isZoomedFill) "Fill" else "Fit",
-                                    icon = Icons.Default.AspectRatio,
-                                    isPrimary = isZoomedFill,
-                                    onClick = { engine.toggleZoomFill() }
-                                )
-                            }
-                            if (canOpenEpisodePicker) {
-                                item {
-                                    CineTVButton(
-                                        text = "Episodes",
-                                        icon = Icons.Default.VideoLibrary,
-                                        isPrimary = false,
-                                        onClick = {
-                                            onSelectDrawerSeason?.invoke(currentSeason)
-                                            showEpisodePicker = true
-                                        },
-                                        modifier = Modifier.focusRequester(episodesFocusRequester)
-                                    )
-                                }
-                            }
-                            item {
-                                CineTVButton(
-                                    text = "Audio & Subs",
-                                    icon = Icons.Default.ClosedCaption,
-                                    isPrimary = hasSelectedSubtitle,
-                                    onClick = {
-                                        trackPickerInitialTab = 0
-                                        showTrackPicker = true
-                                    },
-                                    modifier = Modifier.focusRequester(audioSubsFocusRequester)
-                                )
-                            }
-                        }
-                    }
-
                     TVSeekBarSection(
                         currentTime = currentTime,
                         duration = duration,
@@ -897,6 +858,74 @@ fun ExoPlayerScreen(
                         onUserInteraction = { engine.resetAutoHideTimerIfNeeded() },
                         modifier = Modifier.fillMaxWidth()
                     )
+
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(if (isCompact) 14.dp else 28.dp, Alignment.CenterHorizontally),
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        item(key = "action_speed") {
+                            NetflixActionButton(
+                                text = "Speed (${formatPlaybackSpeed(playbackSpeed)})",
+                                icon = Icons.Default.Speed,
+                                isHighlighted = kotlin.math.abs(playbackSpeed - 1.0f) >= 0.05f,
+                                isCompact = isCompact,
+                                onClick = { engine.cyclePlaybackSpeed() }
+                            )
+                        }
+
+                        if (canOpenSourcePicker) {
+                            item(key = "action_sources") {
+                                NetflixActionButton(
+                                    text = "Sources",
+                                    icon = Icons.Default.Layers,
+                                    isCompact = isCompact,
+                                    onClick = { showSourcePicker = true },
+                                    modifier = Modifier.focusRequester(sourcesFocusRequester)
+                                )
+                            }
+                        }
+
+                        if (canOpenEpisodePicker) {
+                            item(key = "action_episodes") {
+                                NetflixActionButton(
+                                    text = "Episodes",
+                                    icon = Icons.Default.VideoLibrary,
+                                    isCompact = isCompact,
+                                    onClick = {
+                                        onSelectDrawerSeason?.invoke(currentSeason)
+                                        showEpisodePicker = true
+                                    },
+                                    modifier = Modifier.focusRequester(episodesFocusRequester)
+                                )
+                            }
+                        }
+
+                        item(key = "action_audio_subs") {
+                            NetflixActionButton(
+                                text = "Audio & Subtitles",
+                                icon = Icons.Default.ClosedCaption,
+                                isHighlighted = hasSelectedSubtitle,
+                                isCompact = isCompact,
+                                onClick = {
+                                    trackPickerInitialTab = 0
+                                    showTrackPicker = true
+                                },
+                                modifier = Modifier.focusRequester(audioSubsFocusRequester)
+                            )
+                        }
+
+                        if (onPlayNextEpisode != null && nextEpisodeLabel != null) {
+                            item(key = "action_next_ep") {
+                                NetflixActionButton(
+                                    text = "Next Episode",
+                                    icon = Icons.Default.SkipNext,
+                                    isCompact = isCompact,
+                                    onClick = { engine.triggerNextEpisodeNow() }
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -909,7 +938,7 @@ fun ExoPlayerScreen(
                 .align(Alignment.BottomEnd)
                 .padding(
                     end = if (isMobile) 16.dp else 42.dp,
-                    bottom = if (showControls) (if (isMobile) 144.dp else 118.dp) else 32.dp
+                    bottom = if (showControls) (if (isMobile) 136.dp else 118.dp) else 32.dp
                 )
         ) {
             if (shouldShowSkipIntro) {
@@ -921,7 +950,7 @@ fun ExoPlayerScreen(
                 )
             }
 
-            if (nextEpCountdown != null && nextEpisodeLabel != null && !nextEpCancelled && !showEpisodePicker && !showTrackPicker) {
+            if (nextEpCountdown != null && nextEpisodeLabel != null && !nextEpCancelled && !showEpisodePicker && !showTrackPicker && !showSourcePicker) {
                 UpNextTVCard(
                     label = nextEpisodeLabel,
                     countdown = nextEpCountdown ?: 0,
@@ -971,7 +1000,7 @@ fun ExoPlayerScreen(
 
         // Audio Playback Error Recovery Overlay
         audioPlaybackError?.let { audioErr ->
-            if (!showTrackPicker && !showEpisodePicker) {
+            if (!showTrackPicker && !showEpisodePicker && !showSourcePicker) {
                 AudioPlaybackErrorOverlay(
                     error = audioErr,
                     currentTimeSeconds = currentTime,
@@ -1046,6 +1075,206 @@ fun ExoPlayerScreen(
                 }
             )
         }
+
+        // In-player Video Sources Drawer
+        if (showSourcePicker && canOpenSourcePicker) {
+            SourcesDrawerDialog(
+                title = title,
+                sources = availableSources,
+                activeSourceUrl = streamUrl,
+                isLoading = isLoadingSources,
+                onSelectSource = { selected ->
+                    showSourcePicker = false
+                    val posSeconds = engine.currentPositionMs() / 1000.0
+                    if (selected.url != null && selected.url != streamUrl) {
+                        onSelectSource?.invoke(selected, posSeconds)
+                    } else {
+                        engine.showControlsTemporarily()
+                        runCatching { sourcesFocusRequester.requestFocus() }
+                    }
+                },
+                onDismiss = {
+                    showSourcePicker = false
+                    engine.showControlsTemporarily()
+                    runCatching { sourcesFocusRequester.requestFocus() }
+                }
+            )
+        }
+    }
+}
+
+private fun readInitialWindowBrightness(context: Context): Float {
+    val windowAttr = (context as? Activity)?.window?.attributes?.screenBrightness ?: -1f
+    if (windowAttr in 0f..1f) return windowAttr.coerceIn(0.05f, 1f)
+    return runCatching {
+        val sys = Settings.System.getInt(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS)
+        (sys / 255f).coerceIn(0.05f, 1f)
+    }.getOrDefault(0.7f)
+}
+
+private fun formatNetflixHeaderTitle(
+    title: String,
+    subtitle: String?,
+    isSeries: Boolean,
+    currentSeason: Int,
+    currentEpisode: Int
+): String {
+    if (isSeries && !subtitle.isNullOrBlank()) {
+        val epName = subtitle.substringAfter(" · ", missingDelimiterValue = "").trim()
+        return if (epName.isNotEmpty()) {
+            "S$currentSeason:E$currentEpisode \u201C$epName\u201D"
+        } else {
+            "$title \u00B7 $subtitle"
+        }
+    }
+    return if (!subtitle.isNullOrBlank()) "$title ($subtitle)" else title
+}
+
+@Composable
+private fun NetflixTransportIconButton(
+    icon: ImageVector,
+    contentDescription: String,
+    size: Dp,
+    iconSize: Dp,
+    tint: Color = Color.White,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var isFocused by remember { mutableStateOf(false) }
+    CineInteractiveSurface(
+        onClick = onClick,
+        shape = CircleShape,
+        containerColor = Color.Transparent,
+        focusedContainerColor = Color.White.copy(alpha = 0.16f),
+        borderWidth = if (isFocused) 2.dp else 0.dp,
+        borderColor = if (isFocused) Color.White else Color.Transparent,
+        glowColor = Color.White,
+        focusedScale = 1.08f,
+        focusedElevation = 0.dp,
+        restingElevation = 0.dp,
+        isCircle = true,
+        pulseGlow = false,
+        onFocusStateChange = { isFocused = it },
+        modifier = modifier.size(size)
+    ) {
+        Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+            Icon(
+                imageVector = icon,
+                contentDescription = contentDescription,
+                tint = tint,
+                modifier = Modifier.size(iconSize)
+            )
+        }
+    }
+}
+
+@Composable
+private fun NetflixActionButton(
+    text: String,
+    icon: ImageVector,
+    isHighlighted: Boolean = false,
+    isCompact: Boolean = false,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var isFocused by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(8.dp)
+    CineInteractiveSurface(
+        onClick = onClick,
+        shape = shape,
+        containerColor = Color.Transparent,
+        focusedContainerColor = Color.White.copy(alpha = 0.16f),
+        borderWidth = if (isFocused) 1.5.dp else 0.dp,
+        borderColor = if (isFocused) Color.White else Color.Transparent,
+        glowColor = Color.White,
+        focusedScale = 1.05f,
+        focusedElevation = 0.dp,
+        restingElevation = 0.dp,
+        cornerRadius = 8.dp,
+        pulseGlow = false,
+        onFocusStateChange = { isFocused = it },
+        modifier = modifier
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(7.dp),
+            modifier = Modifier.padding(horizontal = if (isCompact) 8.dp else 10.dp, vertical = 8.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = text,
+                tint = if (isHighlighted && !isFocused) CineAccentRed else Color.White,
+                modifier = Modifier.size(if (isCompact) 18.dp else 20.dp)
+            )
+            Text(
+                text = text,
+                color = Color.White,
+                fontSize = if (isCompact) 12.sp else 14.sp,
+                fontWeight = if (isFocused) FontWeight.Bold else FontWeight.SemiBold,
+                maxLines = 1
+            )
+        }
+    }
+}
+
+@Composable
+private fun NetflixBrightnessSlider(
+    brightness: Float,
+    sliderHeight: Dp,
+    onBrightnessChange: (Float) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val density = LocalDensity.current
+    val trackHeightPx = remember(sliderHeight, density) {
+        with(density) { sliderHeight.toPx().coerceAtLeast(1f) }
+    }
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = modifier
+    ) {
+        Icon(
+            imageVector = Icons.Default.WbSunny,
+            contentDescription = "Brightness",
+            tint = Color.White,
+            modifier = Modifier.size(22.dp)
+        )
+        Box(
+            contentAlignment = Alignment.BottomCenter,
+            modifier = Modifier
+                .width(34.dp)
+                .height(sliderHeight)
+                .pointerInput(trackHeightPx) {
+                    detectTapGestures { offset ->
+                        val next = (1f - (offset.y / trackHeightPx)).coerceIn(0.05f, 1f)
+                        onBrightnessChange(next)
+                    }
+                }
+                .pointerInput(trackHeightPx) {
+                    detectVerticalDragGestures { change, _ ->
+                        change.consume()
+                        val next = (1f - (change.position.y / trackHeightPx)).coerceIn(0.05f, 1f)
+                        onBrightnessChange(next)
+                    }
+                }
+        ) {
+            Box(
+                contentAlignment = Alignment.BottomCenter,
+                modifier = Modifier
+                    .width(6.dp)
+                    .fillMaxHeight()
+                    .clip(RoundedCornerShape(50))
+                    .background(Color.White.copy(alpha = 0.28f))
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .fillMaxHeight(brightness.coerceIn(0.05f, 1f))
+                        .clip(RoundedCornerShape(50))
+                        .background(Color.White)
+                )
+            }
+        }
     }
 }
 
@@ -1053,28 +1282,25 @@ fun ExoPlayerScreen(
 private fun PlayPauseHeroButton(
     isPlaying: Boolean,
     isBuffering: Boolean,
-    buttonSize: Dp = 78.dp,
+    buttonSize: Dp = 88.dp,
     focusRequester: FocusRequester,
     onClick: () -> Unit
 ) {
     var isFocused by remember { mutableStateOf(false) }
-    val borderColor by animateColorAsState(
-        targetValue = if (isFocused) CineAccentRed else CineAccentRed.copy(alpha = 0.7f),
-        animationSpec = tween(durationMillis = 180),
-        label = "heroPlayBorderColor"
-    )
 
     CineInteractiveSurface(
         onClick = onClick,
         shape = CircleShape,
-        containerColor = Color.White,
-        focusedContainerColor = Color.White,
-        borderWidth = if (isFocused) 3.dp else 2.dp,
-        borderColor = borderColor,
-        glowColor = CineAccentRed,
-        focusedScale = 1.05f,
+        containerColor = Color.Transparent,
+        focusedContainerColor = Color.White.copy(alpha = 0.16f),
+        borderWidth = if (isFocused) 2.5.dp else 0.dp,
+        borderColor = if (isFocused) Color.White else Color.Transparent,
+        glowColor = Color.White,
+        focusedScale = 1.08f,
         focusedElevation = 0.dp,
+        restingElevation = 0.dp,
         isCircle = true,
+        pulseGlow = false,
         onFocusStateChange = { isFocused = it },
         modifier = Modifier
             .size(buttonSize)
@@ -1082,13 +1308,13 @@ private fun PlayPauseHeroButton(
     ) {
         Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
             if (isBuffering) {
-                CircularProgressIndicator(color = CineObsidian, strokeWidth = 3.dp, modifier = Modifier.size(30.dp))
+                CircularProgressIndicator(color = Color.White, strokeWidth = 3.5.dp, modifier = Modifier.size(buttonSize * 0.48f))
             } else {
                 Icon(
                     imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
                     contentDescription = if (isPlaying) "Pause" else "Play",
-                    tint = CineObsidian,
-                    modifier = Modifier.size(buttonSize * 0.48f)
+                    tint = Color.White,
+                    modifier = Modifier.size(buttonSize * 0.68f)
                 )
             }
         }
@@ -1115,28 +1341,25 @@ private fun TVSeekBarSection(
     val playbackFraction = if (duration > 0.0) (currentTime / duration).toFloat().coerceIn(0f, 1f) else 0f
     val activeFraction = if (isDragging) dragFraction else playbackFraction
     val shownTime = if (isDragging && duration > 0.0) dragFraction * duration else currentTime
+    val remainingTime = if (duration > 0.0) (duration - shownTime).coerceAtLeast(0.0) else 0.0
 
     val barHeight by animateDpAsState(
-        targetValue = if (barFocused || isDragging || isHovered) 6.dp else 4.dp,
+        targetValue = if (barFocused || isDragging || isHovered) 5.dp else 3.dp,
         animationSpec = tween(durationMillis = 160),
         label = "seekBarHeight"
     )
-    val thumbSize = if (barFocused || isDragging || isHovered) 14.dp else 10.dp
+    val thumbSize by animateDpAsState(
+        targetValue = if (barFocused || isDragging || isHovered) 20.dp else 16.dp,
+        animationSpec = tween(durationMillis = 140),
+        label = "seekThumbSize"
+    )
     val thumbRadiusPx = with(LocalDensity.current) { (thumbSize / 2).toPx() }
 
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
         modifier = modifier.fillMaxWidth()
     ) {
-        Text(
-            text = formatMediaTime(shownTime),
-            color = CineTextPrimary,
-            fontFamily = FontFamily.Monospace,
-            fontWeight = FontWeight.SemiBold,
-            fontSize = if (isCompact) 12.sp else 14.sp
-        )
-
         Box(
             contentAlignment = Alignment.CenterStart,
             modifier = Modifier
@@ -1230,12 +1453,7 @@ private fun TVSeekBarSection(
                         pulseGlow = false
                     )
                     .clip(RoundedCornerShape(50))
-                    .background(Color.White.copy(alpha = 0.22f))
-                    .border(
-                        width = if (barFocused) 1.dp else 0.dp,
-                        color = if (barFocused) Color.White.copy(alpha = 0.7f) else Color.Transparent,
-                        shape = RoundedCornerShape(50)
-                    )
+                    .background(Color.White.copy(alpha = 0.28f))
             ) {
                 Box(
                     modifier = Modifier
@@ -1246,7 +1464,7 @@ private fun TVSeekBarSection(
                 )
             }
 
-            if (thumbSize > 0.dp && duration > 0.0) {
+            if (duration > 0.0) {
                 val xPx = (barWidthPx * activeFraction - thumbRadiusPx)
                     .coerceIn(0f, (barWidthPx - thumbRadiusPx * 2f).coerceAtLeast(0f))
                 Box(
@@ -1254,17 +1472,21 @@ private fun TVSeekBarSection(
                         .offset { IntOffset(xPx.roundToInt(), 0) }
                         .size(thumbSize)
                         .clip(CircleShape)
-                        .background(Color.White)
-                        .border(1.dp, Color.Black.copy(alpha = 0.25f), CircleShape)
+                        .background(CineAccentRed)
+                        .border(
+                            width = if (barFocused) 2.dp else 0.dp,
+                            color = if (barFocused) Color.White else Color.Transparent,
+                            shape = CircleShape
+                        )
                 )
             }
         }
 
         Text(
-            text = if (duration > 0.0) formatMediaTime(duration) else if (isPlaying) "LIVE" else "--:--",
-            color = if (duration <= 0.0 && isPlaying) CineAccentRed else CineTextSecondary,
+            text = if (duration > 0.0) formatMediaTime(remainingTime) else if (isPlaying) "LIVE" else "--:--",
+            color = if (duration <= 0.0 && isPlaying) CineAccentRed else Color.White,
             fontFamily = FontFamily.Monospace,
-            fontWeight = FontWeight.SemiBold,
+            fontWeight = FontWeight.Medium,
             fontSize = if (isCompact) 12.sp else 14.sp
         )
     }
@@ -2159,4 +2381,311 @@ private fun EpisodeDrawerRowItem(
         }
     }
 }
+
+@kotlin.OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SourcesDrawerDialog(
+    title: String,
+    sources: List<ParsedStream>,
+    activeSourceUrl: String,
+    isLoading: Boolean,
+    onSelectSource: (ParsedStream) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val listState = rememberLazyListState()
+    val doneFocus = remember { FocusRequester() }
+    val activeFocus = remember { FocusRequester() }
+    var selectedRes by remember { mutableStateOf("All") }
+
+    val availableResolutions = remember(sources) {
+        val present = sources.mapNotNull { it.resolution }.toSet()
+        listOf("4K", "1080p", "720p", "480p").filter { it in present }
+    }
+    val resOptions = remember(availableResolutions) { listOf("All") + availableResolutions }
+    val filteredSources = remember(sources, selectedRes) {
+        if (selectedRes == "All") sources else sources.filter { it.resolution == selectedRes }
+    }
+    val activeIndex = remember(filteredSources, activeSourceUrl) {
+        filteredSources.indexOfFirst { it.url == activeSourceUrl }
+    }
+
+    LaunchedEffect(selectedRes, filteredSources.size, isLoading) {
+        if (isLoading) return@LaunchedEffect
+        if (activeIndex >= 0) {
+            listState.scrollToItem(activeIndex)
+            withFrameNanos { }
+            val focused = runCatching {
+                activeFocus.requestFocus()
+                true
+            }.getOrDefault(false)
+            if (!focused) {
+                runCatching { doneFocus.requestFocus() }
+            }
+        } else {
+            runCatching { doneFocus.requestFocus() }
+        }
+    }
+
+    BackHandler {
+        onDismiss()
+    }
+
+    BoxWithConstraints(
+        contentAlignment = Alignment.CenterEnd,
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.56f))
+            .pointerInput(Unit) { detectTapGestures { onDismiss() } }
+    ) {
+        val isNarrow = maxWidth < 600.dp
+        Column(
+            modifier = Modifier
+                .widthIn(min = 320.dp, max = 460.dp)
+                .fillMaxHeight()
+                .background(Color(0xE8181818))
+                .border(1.dp, Color.White.copy(alpha = 0.12f))
+                .pointerInput(Unit) { detectTapGestures { } }
+                .padding(if (isNarrow) 16.dp else 24.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Layers,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Column {
+                        Text(
+                            text = "Sources",
+                            color = CineTextPrimary,
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = if (isLoading && sources.isEmpty()) "Finding streams…" else "$title · ${sources.size} stream${if (sources.size == 1) "" else "s"}",
+                            color = CineTextSecondary,
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                CineTVButton(
+                    text = "Done",
+                    isPrimary = true,
+                    onClick = onDismiss,
+                    modifier = Modifier.focusRequester(doneFocus)
+                )
+            }
+
+            if (availableResolutions.size > 1) {
+                Spacer(modifier = Modifier.height(14.dp))
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(resOptions, key = { it }, contentType = { "source_res_chip" }) { res ->
+                        CineChip(
+                            text = res,
+                            isSelected = selectedRes == res,
+                            onClick = { selectedRes = res }
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
+
+            when {
+                isLoading && sources.isEmpty() -> {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                    ) {
+                        CircularProgressIndicator(
+                            color = Color.White,
+                            strokeWidth = 3.dp,
+                            modifier = Modifier.size(32.dp)
+                        )
+                    }
+                }
+                filteredSources.isEmpty() -> {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                    ) {
+                        Text(
+                            text = "No direct video sources available.",
+                            color = CineTextSecondary,
+                            fontSize = 14.sp
+                        )
+                    }
+                }
+                else -> {
+                    LazyColumn(
+                        state = listState,
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                    ) {
+                        itemsIndexed(
+                            items = filteredSources,
+                            key = { idx, stream -> "drawer_src_${idx}_${stream.id}" },
+                            contentType = { _, _ -> "drawer_source" }
+                        ) { idx, stream ->
+                            val isActive = stream.url == activeSourceUrl
+                            SourceDrawerRowItem(
+                                stream = stream,
+                                isPlayingNow = isActive,
+                                onClick = { onSelectSource(stream) },
+                                modifier = if (idx == activeIndex) Modifier.focusRequester(activeFocus) else Modifier
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@kotlin.OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SourceDrawerRowItem(
+    stream: ParsedStream,
+    isPlayingNow: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var isFocused by remember { mutableStateOf(false) }
+    val rowShape = RoundedCornerShape(8.dp)
+    val borderColor by animateColorAsState(
+        targetValue = when {
+            isFocused -> Color.White
+            isPlayingNow -> CineAccentRed.copy(alpha = 0.85f)
+            else -> CineBorder
+        },
+        animationSpec = tween(durationMillis = 160),
+        label = "sourceRowBorderColor"
+    )
+    val borderWidth by animateDpAsState(
+        targetValue = if (isFocused) 2.dp else if (isPlayingNow) 1.5.dp else 1.dp,
+        animationSpec = tween(durationMillis = 160),
+        label = "sourceRowBorderWidth"
+    )
+
+    CineInteractiveSurface(
+        onClick = onClick,
+        shape = rowShape,
+        containerColor = if (isPlayingNow) CineAccentRed.copy(alpha = 0.14f) else CineCard,
+        focusedContainerColor = if (isPlayingNow) CineAccentRed.copy(alpha = 0.22f) else CineSurface,
+        borderWidth = borderWidth,
+        borderColor = borderColor,
+        glowColor = Color.White,
+        focusedScale = 1.02f,
+        focusedElevation = 0.dp,
+        cornerRadius = 8.dp,
+        pulseGlow = false,
+        onFocusStateChange = { isFocused = it },
+        modifier = modifier.fillMaxWidth()
+    ) {
+        Column(
+            verticalArrangement = Arrangement.spacedBy(5.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp)
+        ) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                if (isPlayingNow) {
+                    Text(
+                        text = "PLAYING",
+                        color = Color.White,
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(CineAccentRed)
+                            .padding(horizontal = 5.dp, vertical = 2.dp)
+                    )
+                }
+                stream.resolution?.let { res ->
+                    Text(
+                        text = res,
+                        color = CineObsidian,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(Color.White)
+                            .padding(horizontal = 5.dp, vertical = 2.dp)
+                    )
+                }
+                stream.codec?.let { codec ->
+                    Text(
+                        text = codec,
+                        color = Color.White,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(CineObsidian)
+                            .border(0.75.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(4.dp))
+                            .padding(horizontal = 5.dp, vertical = 2.dp)
+                    )
+                }
+                stream.sizeLabel?.let { size ->
+                    Text(
+                        text = size,
+                        color = CineTextSecondary,
+                        fontSize = 11.sp
+                    )
+                }
+            }
+
+            Text(
+                text = stream.title,
+                color = Color.White,
+                fontSize = 14.sp,
+                fontWeight = if (isPlayingNow) FontWeight.Bold else FontWeight.SemiBold,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+
+            val metaParts = buildList {
+                if (stream.addonName.isNotBlank()) add(stream.addonName)
+                if (stream.subtitle.isNotBlank() && stream.subtitle != stream.title && stream.subtitle != stream.addonName) {
+                    add(stream.subtitle)
+                }
+                if (stream.audioTags.isNotEmpty()) add(stream.audioTags.joinToString(" · "))
+            }
+            if (metaParts.isNotEmpty()) {
+                Text(
+                    text = metaParts.joinToString(" · "),
+                    color = CineTextSecondary,
+                    fontSize = 11.sp,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
 

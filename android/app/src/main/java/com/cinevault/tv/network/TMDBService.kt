@@ -859,6 +859,12 @@ class TMDBService(
         val overview: String? = null
     )
 
+    fun cachedQuickCardEnrichment(tmdbId: Int, mediaType: MediaType): QuickCardEnrichment? {
+        if (mediaType == MediaType.PERSON || tmdbId <= 0) return null
+        val type = if (mediaType == MediaType.TV) "tv" else "movie"
+        return quickEnrichmentCache.get("$type:$tmdbId")
+    }
+
     suspend fun fetchQuickCardEnrichment(tmdbId: Int, mediaType: MediaType): QuickCardEnrichment? {
         if (mediaType == MediaType.PERSON || tmdbId <= 0 || !hasKey) return null
         val type = if (mediaType == MediaType.TV) "tv" else "movie"
